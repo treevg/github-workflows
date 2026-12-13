@@ -46,11 +46,12 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: 📥 Checkout Framework Tools
-        if: github.repository != 'treevg/github-workflows'
-        uses: actions/checkout@v4
-        with:
-          repository: treevg/github-workflows
-          path: ${{ runner.temp }}/github-workflows
+        if: github.repository != 'treevg/github-workflows' && hashFiles('.github/scripts/release_version.py') == ''
+        env:
+          GIT_TERMINAL_PROMPT: 0
+        run: |
+          rm -rf "${{ runner.temp }}/github-workflows"
+          git -C "${{ runner.temp }}" clone --depth 1 "${{ github.server_url }}/treevg/github-workflows.git" github-workflows
 
       - name: 🐍 Set up Python
         uses: actions/setup-python@v5

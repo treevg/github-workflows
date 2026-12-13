@@ -92,10 +92,62 @@ EOF
   ! grep -q "## \[1.1.0\]" "$dir/CHANGELOG.md"
 }
 
+test_workflows_checkout_paths_valid() {
+  python3 - "$REPO_ROOT/.github/workflows" << 'PYEOF'
+import glob
+import os
+import re
+import sys
+
+workflows_dir = sys.argv[1]
+workflow_files = sorted(glob.glob(os.path.join(workflows_dir, "*.yml")))
+assert workflow_files, f"No workflow files found in {workflows_dir}"
+
+for path in workflow_files:
+    with open(path, "r", encoding="utf-8") as f:
+        lines = f.readlines()
+
+    in_checkout_step = False
+    step_indent = 0
+    for idx, line in enumerate(lines, start=1):
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+
+        indent = len(line) - len(line.lstrip(" "))
+        if re.match(r"^-\s+", stripped):
+            in_checkout_step = False
+            step_indent = indent
+
+        if re.search(r"uses:\s*actions/checkout@", stripped):
+            in_checkout_step = True
+            continue
+
+        if in_checkout_step and indent <= step_indent:
+            in_checkout_step = False
+
+        if in_checkout_step:
+            m = re.match(r"^path:\s*(.+)$", stripped)
+            if m:
+                checkout_path = m.group(1).strip().strip("'\"")
+                if (
+                    checkout_path.startswith("/")
+                    or checkout_path.startswith("..")
+                    or checkout_path.startswith("~")
+                    or "runner.temp" in checkout_path
+                ):
+                    raise AssertionError(
+                        f"{os.path.basename(path)}:{idx}: actions/checkout path "
+                        f"'{checkout_path}' must be inside $GITHUB_WORKSPACE"
+                    )
+PYEOF
+}
+
 echo "=== Running github-workflows Test Suite ==="
 run_test test_release_version_patch
 run_test test_snapshot_version_calculation
 run_test test_dry_run_leaves_changelog_intact
+run_test test_workflows_checkout_paths_valid
 
 echo ""
 echo "Total:  $TOTAL_TESTS"
