@@ -143,11 +143,21 @@ for path in workflow_files:
 PYEOF
 }
 
+test_reusable_release_workflows_inherit_permissions() {
+  for wf in release.yml snapshot.yml; do
+    if grep -Eq '^[[:space:]]*permissions:' "$REPO_ROOT/.github/workflows/$wf"; then
+      echo "$wf must not declare permissions: so caller scopes (e.g. packages: write) are inherited" >&2
+      return 1
+    fi
+  done
+}
+
 echo "=== Running github-workflows Test Suite ==="
 run_test test_release_version_patch
 run_test test_snapshot_version_calculation
 run_test test_dry_run_leaves_changelog_intact
 run_test test_workflows_checkout_paths_valid
+run_test test_reusable_release_workflows_inherit_permissions
 
 echo ""
 echo "Total:  $TOTAL_TESTS"

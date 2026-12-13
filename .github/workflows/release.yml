@@ -30,8 +30,9 @@ on:
         default: false
         type: boolean
 
-permissions:
-  contents: write
+# Permissions are intentionally omitted so reusable workflow calls inherit
+# whatever scopes the caller grants (e.g. contents: write, packages: write)
+# without stripping them or breaking callers with narrower permissions.
 
 jobs:
   release:
