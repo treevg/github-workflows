@@ -3,6 +3,11 @@ name: 📸 Snapshot
 on:
   workflow_call:
     inputs:
+      bump:
+        description: 'Base SemVer bump for pre-release version (patch, minor, major)'
+        required: false
+        type: string
+        default: 'patch'
       run_tests:
         description: 'Run automated test suite before pre-release'
         required: false
@@ -15,6 +20,15 @@ on:
         default: false
   workflow_dispatch:
     inputs:
+      bump:
+        description: 'Base SemVer bump for pre-release version'
+        required: false
+        default: 'patch'
+        type: choice
+        options:
+          - patch
+          - minor
+          - major
       run_tests:
         description: 'Run automated test suite before pre-release'
         required: false
@@ -65,12 +79,16 @@ jobs:
 
       - name: 🔢 Calculate Snapshot Version
         id: version_bump
+        env:
+          SNAPSHOT_BRANCH: ${{ github.ref_name }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch || 'main' }}
+          SNAPSHOT_BUMP: ${{ inputs.bump || 'patch' }}
         run: |
-          DRY_RUN_FLAG=""
+          ARGS=(snapshot --branch "$SNAPSHOT_BRANCH" --default-branch "$DEFAULT_BRANCH" --bump "$SNAPSHOT_BUMP")
           if [ "${{ inputs.dry_run }}" = "true" ]; then
-            DRY_RUN_FLAG="--dry-run"
+            ARGS+=(--dry-run)
           fi
-          python3 "${{ steps.release_tool.outputs.path }}" snapshot --branch "${{ github.ref_name }}" $DRY_RUN_FLAG
+          python3 "${{ steps.release_tool.outputs.path }}" "${ARGS[@]}"
 
       - name: 🧪 Run Automated Tests
         if: ${{ (inputs.run_tests == null || inputs.run_tests != false) && hashFiles('.ci/actions/run-tests/action.yml') != '' }}
@@ -93,6 +111,8 @@ jobs:
       - name: 🏷️ Tag & Publish Pre-Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CURRENT_BRANCH: ${{ github.ref_name }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch || 'main' }}
         run: |
           VERSION="${{ steps.version_bump.outputs.version }}"
           if [ -z "$VERSION" ]; then
@@ -103,7 +123,7 @@ jobs:
           if [ "${{ inputs.dry_run }}" = "true" ]; then
             echo "=== DRY RUN SNAPSHOT PREVIEW ==="
             echo "Snapshot Version: v$VERSION"
-            echo "Branch Target:    origin/${{ github.ref_name }}"
+            echo "Branch Target:    origin/$CURRENT_BRANCH"
             echo "Tag & Pre-Release creation skipped in dry run."
             exit 0
           fi
@@ -111,11 +131,18 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
 
-          # Commit on-the-fly codebase preparation changes if any were made
+          # Commit on-the-fly codebase preparation changes if any were made.
+          # Never push snapshot preparation commits back to the default branch
+          # (avoids breaking branch protection and keeps main history clean);
+          # the tag itself still captures the prepared commit.
           if ! git diff --quiet || ! git diff --staged --quiet; then
             git add -u
             git commit -m "chore(snapshot): prepare v$VERSION"
-            git push origin HEAD:${{ github.ref_name }}
+            if [ "$CURRENT_BRANCH" != "$DEFAULT_BRANCH" ]; then
+              git push origin "HEAD:$CURRENT_BRANCH"
+            else
+              echo "Skipping branch push on default branch '$DEFAULT_BRANCH'; prepared commit will be tagged as v$VERSION."
+            fi
           fi
 
           git tag -a "v$VERSION" -m "Snapshot v$VERSION"

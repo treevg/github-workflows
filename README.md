@@ -12,7 +12,7 @@ Consumer repositories reference these workflows directly with **~5 lines of YAML
 | :--- | :--- | :--- | :--- |
 | **🧪 CI** | `.github/workflows/ci.yml` | Cross-platform test matrix (Ubuntu + macOS) and PR changelog linter. | `workflow_call`, `push`, `pull_request` |
 | **🏷️ Release** | `.github/workflows/release.yml` | Git-tag SemVer bumping, changelog promotion, test/prep/deploy hooks, atomic commit/tag, and GitHub Release. | `workflow_call`, `workflow_dispatch` |
-| **📸 Snapshot** | `.github/workflows/snapshot.yml` | Branch pre-release (e.g. `1.3.4-feature-name.1`), staging deploy hook, and GitHub Pre-Release. | `workflow_call`, `workflow_dispatch` |
+| **📸 Snapshot** | `.github/workflows/snapshot.yml` | Pre-release (`1.3.4-rc.1` on `main`, `1.3.4-feature-name.1` on feature branches), staging deploy hook, and GitHub Pre-Release. | `workflow_call`, `workflow_dispatch` |
 
 ---
 
@@ -74,6 +74,15 @@ name: 📸 Snapshot
 on:
   workflow_dispatch:
     inputs:
+      bump:
+        description: 'Base SemVer bump for pre-release version'
+        required: false
+        default: 'patch'
+        type: choice
+        options:
+          - patch
+          - minor
+          - major
       run_tests:
         description: 'Run automated test suite before pre-release'
         required: false
@@ -89,10 +98,13 @@ jobs:
   snapshot:
     uses: treevg/github-workflows/.github/workflows/snapshot.yml@v1
     with:
+      bump: ${{ inputs.bump }}
       run_tests: ${{ inputs.run_tests }}
       dry_run: ${{ inputs.dry_run }}
     secrets: inherit
 ```
+
+> `bump` is optional (defaults to `patch`), so existing callers passing only `run_tests` and `dry_run` continue working unchanged. Snapshots triggered from the default branch (e.g. `main`) use `rc` as the pre-release identifier (e.g. `1.2.0-rc.1`) and never push `prepare-release` commits back to the default branch; snapshots from other branches use the sanitized branch name (e.g. `1.2.0-feature-name.1`).
 
 ---
 
