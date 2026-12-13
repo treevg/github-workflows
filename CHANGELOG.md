@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [unreleased]
 
+### Added
+- Added optional `update_major_tag` input to `release.yml` to automatically force-update the floating major version tag (e.g. `v1`) on release (`default: true` for direct `workflow_dispatch`, `default: false` for `workflow_call` consumers).
+
 ### Fixed
 - Removed hardcoded `permissions:` blocks from `snapshot.yml` and `release.yml` so reusable workflow calls inherit all token permissions granted by callers (such as `packages: write` for container/package deploys) without breaking callers that only grant `contents: write`.
 

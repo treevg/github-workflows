@@ -13,6 +13,11 @@ on:
         required: false
         type: boolean
         default: false
+      update_major_tag:
+        description: 'Update floating major version tag (e.g. v1) to point to this release'
+        required: false
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       bump:
@@ -28,6 +33,11 @@ on:
         description: 'Dry run (preview release without committing, tagging, or pushing)'
         required: false
         default: false
+        type: boolean
+      update_major_tag:
+        description: 'Update floating major version tag (e.g. v1) to point to this release'
+        required: false
+        default: true
         type: boolean
 
 # Permissions are intentionally omitted so reusable workflow calls inherit
@@ -105,10 +115,15 @@ jobs:
             exit 1
           fi
 
+          MAJOR="${VERSION%%.*}"
+
           if [ "${{ inputs.dry_run }}" = "true" ]; then
             echo "=== DRY RUN RELEASE PREVIEW ==="
             echo "Version: v$VERSION"
             echo "Target:  origin/main"
+            if [ "${{ inputs.update_major_tag }}" = "true" ]; then
+              echo "Floating Major Tag: v$MAJOR (would be force-updated)"
+            fi
             echo "Commit, Tag & Push skipped in dry run."
             exit 0
           fi
@@ -123,6 +138,11 @@ jobs:
 
           git push origin main
           git push origin "v$VERSION"
+
+          if [ "${{ inputs.update_major_tag }}" = "true" ]; then
+            git tag -fa "v$MAJOR" -m "Release v$VERSION (floating v$MAJOR)"
+            git push origin "v$MAJOR" --force
+          fi
 
       - name: 📦 Publish GitHub Release
         if: ${{ inputs.dry_run != true }}
