@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [unreleased]
 
+## [1.1.0] -- 2026-12-13
 ### Added
 - Added optional `update_major_tag` input to `release.yml` to automatically force-update the floating major version tag (e.g. `v1`) on release (`default: true` for direct `workflow_dispatch`, `default: false` for `workflow_call` consumers).
 
