@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [unreleased]
 
+## [1.0.1] -- 2026-12-13
 ### Fixed
 - Fixed `Checkout Framework Tools` in `snapshot.yml` and `release.yml` failing on consumer repositories because `actions/checkout@v4` rejects paths outside `$GITHUB_WORKSPACE` (`${{ runner.temp }}`); replaced with a shallow `git clone` into `${{ runner.temp }}/github-workflows`.
 
