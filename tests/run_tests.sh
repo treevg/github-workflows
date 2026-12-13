@@ -63,7 +63,7 @@ EOF
   git -C "$dir" commit -m "initial commit" >/dev/null 2>&1
   git -C "$dir" tag "v2.1.0"
 
-  # Snapshot on feature branch
+  # Snapshot on feature branch uses sanitized branch name
   local output
   output=$(python3 "$RELEASE_SCRIPT" snapshot --branch "feature/awesome-tool")
   echo "$output" | grep -q "2.1.1-feature-awesome-tool.1"
@@ -152,9 +152,51 @@ test_reusable_release_workflows_inherit_permissions() {
   done
 }
 
+test_snapshot_rc_on_default_branch_and_bump() {
+  local dir="$1"
+  git init -b main "$dir" >/dev/null 2>&1 || git init "$dir" >/dev/null 2>&1
+  git -C "$dir" config user.name "Test User"
+  git -C "$dir" config user.email "test@example.com"
+
+  cat << 'EOF' > "$dir/CHANGELOG.md"
+# Changelog
+## [unreleased]
+EOF
+  git -C "$dir" add CHANGELOG.md
+  git -C "$dir" commit -m "initial commit" >/dev/null 2>&1
+  git -C "$dir" tag "v2.1.0"
+
+  # Snapshot on main uses 'rc'
+  local output
+  output=$(python3 "$RELEASE_SCRIPT" snapshot --branch "main")
+  echo "$output" | grep -q "2.1.1-rc.1"
+
+  # Minor RC pre-release on main
+  output=$(python3 "$RELEASE_SCRIPT" snapshot --branch "main" --bump minor)
+  echo "$output" | grep -q "2.2.0-rc.1"
+
+  # Increment existing RC tag
+  git -C "$dir" tag "v2.2.0-rc.1"
+  output=$(python3 "$RELEASE_SCRIPT" snapshot --branch "main" --bump minor)
+  echo "$output" | grep -q "2.2.0-rc.2"
+
+  # Major RC pre-release on main
+  output=$(python3 "$RELEASE_SCRIPT" snapshot --branch "main" --bump major)
+  echo "$output" | grep -q "3.0.0-rc.1"
+
+  # Custom default branch also uses 'rc'
+  output=$(python3 "$RELEASE_SCRIPT" snapshot --branch "master" --default-branch "master")
+  echo "$output" | grep -q "2.1.1-rc.1"
+
+  # Non-default branch uses sanitized branch slug
+  output=$(python3 "$RELEASE_SCRIPT" snapshot --branch "feature/my_tool" --bump minor)
+  echo "$output" | grep -q "2.2.0-feature-my-tool.1"
+}
+
 echo "=== Running github-workflows Test Suite ==="
 run_test test_release_version_patch
 run_test test_snapshot_version_calculation
+run_test test_snapshot_rc_on_default_branch_and_bump
 run_test test_dry_run_leaves_changelog_intact
 run_test test_workflows_checkout_paths_valid
 run_test test_reusable_release_workflows_inherit_permissions

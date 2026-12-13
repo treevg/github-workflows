@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [unreleased]
 
+### Added
+- Added optional `bump` (`patch`, `minor`, `major`, default `patch`) input to `snapshot.yml` and `release_version.py` for targeting minor/major pre-release versions.
+
+### Changed
+- Snapshots triggered from the default branch (e.g. `main`) now use `rc` as the pre-release identifier (e.g. `v1.2.0-rc.1`), while snapshots from other branches continue using the sanitized branch name.
+- `snapshot.yml` no longer pushes `prepare-release` commits back to the default branch (e.g. `main`), avoiding branch-protection failures and keeping default-branch history clean while still tagging the prepared snapshot commit.
+
 ## [1.1.0] -- 2026-12-13
 ### Added
 - Added optional `update_major_tag` input to `release.yml` to automatically force-update the floating major version tag (e.g. `v1`) on release (`default: true` for direct `workflow_dispatch`, `default: false` for `workflow_call` consumers).

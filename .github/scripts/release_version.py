@@ -115,12 +115,20 @@ def get_current_branch(explicit_branch=None):
 
     return "main"
 
-def compute_snapshot_version(base_stable_version, branch_name):
-    major, minor, patch = parse_semver(base_stable_version)
-    bumped_patch = f"{major}.{minor}.{patch + 1}"
-    branch_slug = re.sub(r'[/]+', '-', branch_name.strip()).strip('-')
-    
-    tag_pattern = re.compile(rf"^v?{re.escape(bumped_patch)}-{re.escape(branch_slug)}\.(\d+)$")
+def sanitize_prerelease_label(raw_label):
+    slug = re.sub(r'[^0-9A-Za-z-]+', '-', raw_label.strip()).strip('-')
+    if not slug:
+        raise ValueError(f"Pre-release label '{raw_label}' contains no valid SemVer identifier characters.")
+    return slug
+
+def compute_snapshot_version(base_stable_version, branch_name, bump_type='patch', default_branch='main'):
+    bumped_base = bump_semver(base_stable_version, bump_type)
+    if branch_name.strip() == default_branch.strip():
+        prerelease_label = 'rc'
+    else:
+        prerelease_label = sanitize_prerelease_label(branch_name)
+
+    tag_pattern = re.compile(rf"^v?{re.escape(bumped_base)}-{re.escape(prerelease_label)}\.(\d+)$")
     suffixes = []
     try:
         tags = subprocess.check_output(
@@ -135,7 +143,7 @@ def compute_snapshot_version(base_stable_version, branch_name):
         pass
 
     next_suffix = max(suffixes) + 1 if suffixes else 1
-    return f"{bumped_patch}-{branch_slug}.{next_suffix}"
+    return f"{bumped_base}-{prerelease_label}.{next_suffix}"
 
 def update_changelog_file(new_version):
     today = datetime.date.today().isoformat()
@@ -167,6 +175,10 @@ def main():
                         help="Action to perform: SemVer bump (patch, minor, major) for official release, or snapshot")
     parser.add_argument("--branch", dest="branch", default=None,
                         help="Branch name for snapshot pre-releases (auto-detected if omitted)")
+    parser.add_argument("--default-branch", dest="default_branch", default="main",
+                        help="Repository default branch name (snapshots from this branch use 'rc', default: main)")
+    parser.add_argument("--bump", dest="bump", choices=["patch", "minor", "major"], default="patch",
+                        help="Base SemVer bump for snapshot pre-releases (default: patch)")
     parser.add_argument("-n", "--dry-run", dest="dry_run", action="store_true",
                         help="Preview version calculation without modifying CHANGELOG.md")
     
@@ -175,9 +187,14 @@ def main():
 
     if args.action == "snapshot":
         branch = get_current_branch(args.branch)
-        new_version = compute_snapshot_version(current_stable, branch)
+        new_version = compute_snapshot_version(
+            current_stable,
+            branch,
+            bump_type=args.bump,
+            default_branch=args.default_branch,
+        )
         prefix = "[Dry Run] " if args.dry_run else ""
-        print(f"{prefix}Branch snapshot pre-release ('{branch}'): {current_stable} -> {new_version}")
+        print(f"{prefix}Snapshot pre-release ('{branch}', bump={args.bump}): {current_stable} -> {new_version}")
         print(f"{prefix}CHANGELOG.md left untouched for snapshot release.")
     else:
         new_version = bump_semver(current_stable, args.action)
