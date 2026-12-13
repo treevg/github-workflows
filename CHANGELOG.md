@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [unreleased]
 
+## [1.2.0] -- 2026-12-13
 ### Added
 - Added optional `bump` (`patch`, `minor`, `major`, default `patch`) input to `snapshot.yml` and `release_version.py` for targeting minor/major pre-release versions.
 
