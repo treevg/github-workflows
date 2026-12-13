@@ -103,3 +103,31 @@ The shared workflows automatically detect and execute project-specific hooks loc
 - **`.ci/actions/run-tests/action.yml`**: Custom test execution (pytest, npm test, cargo test, ./tests/run_tests.sh). If omitted, falls back to `tests/run_tests.sh` if present.
 - **`.ci/actions/prepare-release/action.yml`**: On-the-fly codebase modifications (e.g. bumping package.json, Cargo.toml). Any tracked files modified here are automatically committed before release.
 - **`.ci/actions/deploy/action.yml`**: Deployment execution for staging (`inputs.target == 'staging'`) and production (`inputs.target == 'production'`).
+
+---
+
+## Floating Major Version Tags (`v1`, `v2`, ...)
+
+Consumer workflows reference `@v1` so they automatically pick up non-breaking fixes and features within the same major version.
+
+`release.yml` supports an optional `update_major_tag` boolean input that force-updates the annotated `v<MAJOR>` tag (e.g. `v1` for `v1.2.3`) to point to each new official release:
+
+- **Direct `workflow_dispatch`** (such as releasing this repository): defaults to `true`, so cutting a release automatically moves `v1` (or `v2`, etc.).
+- **Reusable `workflow_call`** (consumer repositories): defaults to `false`. Repositories that publish reusable actions or libraries can opt in by passing `update_major_tag: true` under `with:`:
+
+```yaml
+jobs:
+  release:
+    uses: treevg/github-workflows/.github/workflows/release.yml@v1
+    with:
+      bump: ${{ inputs.bump }}
+      dry_run: ${{ inputs.dry_run }}
+      update_major_tag: true
+    secrets: inherit
+```
+
+---
+
+## Permissions
+
+`release.yml` and `snapshot.yml` intentionally omit a top-level `permissions:` block so reusable workflow calls inherit whatever scopes the caller workflow grants. Caller workflows should grant at least `contents: write`, plus any extra scopes required by `.ci/actions/deploy` (for example, `packages: write` when pushing to GHCR).
