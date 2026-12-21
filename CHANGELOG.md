@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [unreleased]
 
+### Changed
+- Replaced manual `bump` dropdown selection in `release.yml`, `snapshot.yml`, and `release_version.py` with automatic changelog-driven SemVer bump detection (`detect_bump_from_changelog`) from `## [unreleased]` in `CHANGELOG.md`.
+
+### Removed
+- Removed the `bump` input from `release.yml` and `snapshot.yml` (`workflow_call` and `workflow_dispatch`); official releases now require unreleased entries in `CHANGELOG.md`, while snapshots infer the bump from `CHANGELOG.md` and fall back to `patch` when empty.
+
 ## [1.2.0] -- 2026-12-13
 ### Added
 - Added optional `bump` (`patch`, `minor`, `major`, default `patch`) input to `snapshot.yml` and `release_version.py` for targeting minor/major pre-release versions.

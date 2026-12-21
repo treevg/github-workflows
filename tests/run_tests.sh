@@ -13,10 +13,10 @@ run_test() {
   local test_name="$1"
   TOTAL_TESTS=$((TOTAL_TESTS + 1))
   echo -n "Running $test_name... "
-  
+
   local temp_dir
   temp_dir=$(mktemp -d)
-  
+
   if (cd "$temp_dir" && "$test_name" "$temp_dir"); then
     echo "✓ PASSED"
     PASSED_TESTS=$((PASSED_TESTS + 1))
@@ -27,69 +27,212 @@ run_test() {
   rm -rf "$temp_dir"
 }
 
-test_release_version_patch() {
+init_repo() {
   local dir="$1"
+  local tag="${2:-v1.0.0}"
   git init -b main "$dir" >/dev/null 2>&1 || git init "$dir" >/dev/null 2>&1
   git -C "$dir" config user.name "Test User"
   git -C "$dir" config user.email "test@example.com"
-  
+  git -C "$dir" add CHANGELOG.md
+  git -C "$dir" commit -m "initial commit" >/dev/null 2>&1
+  git -C "$dir" tag "$tag"
+}
+
+test_release_detects_patch_from_changelog() {
+  local dir="$1"
+  cat << 'EOF' > "$dir/CHANGELOG.md"
+# Changelog
+## [unreleased]
+### Fixed
+- Resolved crash on startup
+EOF
+  init_repo "$dir" "v1.0.0"
+
+  local gh_out="$dir/github_output.txt"
+  GITHUB_OUTPUT="$gh_out" python3 "$RELEASE_SCRIPT" release >/dev/null 2>&1
+
+  grep -q "^## \[1.0.1\]" "$dir/CHANGELOG.md"
+  grep -q "^version=1.0.1$" "$gh_out"
+  grep -q "^bump=patch$" "$gh_out"
+}
+
+test_release_detects_minor_from_changelog() {
+  local dir="$1"
   cat << 'EOF' > "$dir/CHANGELOG.md"
 # Changelog
 ## [unreleased]
 ### Added
-- Feature 1
-EOF
-  git -C "$dir" add CHANGELOG.md
-  git -C "$dir" commit -m "initial commit" >/dev/null 2>&1
-  git -C "$dir" tag "v1.0.0"
+- New export command
 
-  python3 "$RELEASE_SCRIPT" patch >/dev/null 2>&1
-  
-  # Verify changelog has 1.0.1
-  grep -q "## \[1.0.1\]" "$dir/CHANGELOG.md"
+### Fixed
+- Minor typo
+EOF
+  init_repo "$dir" "v1.0.0"
+
+  local gh_out="$dir/github_output.txt"
+  GITHUB_OUTPUT="$gh_out" python3 "$RELEASE_SCRIPT" release >/dev/null 2>&1
+
+  grep -q "^## \[1.1.0\]" "$dir/CHANGELOG.md"
+  grep -q "^version=1.1.0$" "$gh_out"
+  grep -q "^bump=minor$" "$gh_out"
 }
 
-test_snapshot_version_calculation() {
+test_release_detects_major_from_changelog() {
   local dir="$1"
-  git init -b main "$dir" >/dev/null 2>&1 || git init "$dir" >/dev/null 2>&1
-  git -C "$dir" config user.name "Test User"
-  git -C "$dir" config user.email "test@example.com"
-  
+  cat << 'EOF' > "$dir/CHANGELOG.md"
+# Changelog
+## [unreleased]
+### Added
+- New command
+
+### Removed
+- Legacy CLI flag
+EOF
+  init_repo "$dir" "v1.2.3"
+
+  local gh_out="$dir/github_output.txt"
+  GITHUB_OUTPUT="$gh_out" python3 "$RELEASE_SCRIPT" release --dry-run >/dev/null 2>&1
+  grep -q "^version=2.0.0$" "$gh_out"
+  grep -q "^bump=major$" "$gh_out"
+
+  # Also verify BREAKING flag elevates a Fixed entry to major
+  cat << 'EOF' > "$dir/CHANGELOG.md"
+# Changelog
+## [unreleased]
+### Fixed
+- **BREAKING:** Changed default output format
+EOF
+  : > "$gh_out"
+  GITHUB_OUTPUT="$gh_out" python3 "$RELEASE_SCRIPT" release >/dev/null 2>&1
+  grep -q "^## \[2.0.0\]" "$dir/CHANGELOG.md"
+  grep -q "^version=2.0.0$" "$gh_out"
+  grep -q "^bump=major$" "$gh_out"
+}
+
+test_release_fails_when_unreleased_empty() {
+  local dir="$1"
+  cat << 'EOF' > "$dir/CHANGELOG.md"
+# Changelog
+## [unreleased]
+<!-- placeholder comment -->
+### Added
+---
+[unreleased]: https://example.com/compare/v1.0.0...HEAD
+
+## [1.0.0] -- 2026-01-01
+### Added
+- Initial release
+EOF
+  init_repo "$dir" "v1.0.0"
+
+  if python3 "$RELEASE_SCRIPT" release >/dev/null 2>&1; then
+    echo "Expected release to fail when no unreleased entries exist" >&2
+    return 1
+  fi
+
+  ! grep -q "^## \[1.0.1\]" "$dir/CHANGELOG.md"
+}
+
+test_snapshot_detects_bump_and_falls_back_to_patch() {
+  local dir="$1"
   cat << 'EOF' > "$dir/CHANGELOG.md"
 # Changelog
 ## [unreleased]
 EOF
-  git -C "$dir" add CHANGELOG.md
-  git -C "$dir" commit -m "initial commit" >/dev/null 2>&1
-  git -C "$dir" tag "v2.1.0"
+  init_repo "$dir" "v2.1.0"
 
-  # Snapshot on feature branch uses sanitized branch name
   local output
+  # Empty changelog falls back to patch on feature branch
   output=$(python3 "$RELEASE_SCRIPT" snapshot --branch "feature/awesome-tool")
   echo "$output" | grep -q "2.1.1-feature-awesome-tool.1"
+
+  # Empty changelog falls back to patch on main ('rc')
+  output=$(python3 "$RELEASE_SCRIPT" snapshot --branch "main")
+  echo "$output" | grep -q "2.1.1-rc.1"
+
+  # Added entry infers minor bump
+  cat << 'EOF' > "$dir/CHANGELOG.md"
+# Changelog
+## [unreleased]
+### Added
+- Support for dark mode
+EOF
+  output=$(python3 "$RELEASE_SCRIPT" snapshot --branch "main")
+  echo "$output" | grep -q "2.2.0-rc.1"
+
+  # Increment existing RC tag
+  git -C "$dir" tag "v2.2.0-rc.1"
+  output=$(python3 "$RELEASE_SCRIPT" snapshot --branch "main")
+  echo "$output" | grep -q "2.2.0-rc.2"
+
+  # Non-default branch uses sanitized branch slug with inferred minor bump
+  output=$(python3 "$RELEASE_SCRIPT" snapshot --branch "feature/my_tool")
+  echo "$output" | grep -q "2.2.0-feature-my-tool.1"
+
+  # Breaking entry infers major bump
+  cat << 'EOF' > "$dir/CHANGELOG.md"
+# Changelog
+## [unreleased]
+### Fixed
+- [BREAKING] Drop deprecated v1 endpoint
+EOF
+  output=$(python3 "$RELEASE_SCRIPT" snapshot --branch "main")
+  echo "$output" | grep -q "3.0.0-rc.1"
+
+  # Custom default branch also uses 'rc'
+  output=$(python3 "$RELEASE_SCRIPT" snapshot --branch "master" --default-branch "master")
+  echo "$output" | grep -q "3.0.0-rc.1"
+
+  # Snapshot leaves CHANGELOG.md untouched
+  ! grep -q "^## \[3.0.0" "$dir/CHANGELOG.md"
 }
 
 test_dry_run_leaves_changelog_intact() {
   local dir="$1"
-  git init -b main "$dir" >/dev/null 2>&1 || git init "$dir" >/dev/null 2>&1
-  git -C "$dir" config user.name "Test User"
-  git -C "$dir" config user.email "test@example.com"
-  
   cat << 'EOF' > "$dir/CHANGELOG.md"
 # Changelog
 ## [unreleased]
 ### Added
 - Unreleased feature
 EOF
-  git -C "$dir" add CHANGELOG.md
-  git -C "$dir" commit -m "initial commit" >/dev/null 2>&1
-  git -C "$dir" tag "v1.0.0"
+  init_repo "$dir" "v1.0.0"
 
-  python3 "$RELEASE_SCRIPT" minor --dry-run >/dev/null 2>&1
-  
+  local output
+  output=$(python3 "$RELEASE_SCRIPT" release --dry-run)
+  echo "$output" | grep -q "1.0.0 -> 1.1.0"
+
   # Ensure changelog was not altered
-  grep -q "## \[unreleased\]" "$dir/CHANGELOG.md"
-  ! grep -q "## \[1.1.0\]" "$dir/CHANGELOG.md"
+  grep -q "^## \[unreleased\]" "$dir/CHANGELOG.md"
+  ! grep -q "^## \[1.1.0\]" "$dir/CHANGELOG.md"
+}
+
+test_legacy_v1_cli_compatibility() {
+  local dir="$1"
+  cat << 'EOF' > "$dir/CHANGELOG.md"
+# Changelog
+## [unreleased]
+EOF
+  init_repo "$dir" "v1.0.0"
+
+  local output
+  output=$(python3 "$RELEASE_SCRIPT" snapshot --branch "main" --bump minor)
+  echo "$output" | grep -q "1.1.0-rc.1"
+
+  python3 "$RELEASE_SCRIPT" patch >/dev/null 2>&1
+  grep -q "^## \[1.0.1\]" "$dir/CHANGELOG.md"
+}
+
+test_workflows_have_no_bump_dropdown() {
+  for wf in release.yml snapshot.yml; do
+    if grep -Eq '^[[:space:]]*bump:' "$REPO_ROOT/.github/workflows/$wf"; then
+      echo "$wf must not define a manual bump input" >&2
+      return 1
+    fi
+    if grep -Eq '^[[:space:]]*type:[[:space:]]*choice' "$REPO_ROOT/.github/workflows/$wf"; then
+      echo "$wf must not define a choice dropdown input" >&2
+      return 1
+    fi
+  done
 }
 
 test_workflows_checkout_paths_valid() {
@@ -152,52 +295,15 @@ test_reusable_release_workflows_inherit_permissions() {
   done
 }
 
-test_snapshot_rc_on_default_branch_and_bump() {
-  local dir="$1"
-  git init -b main "$dir" >/dev/null 2>&1 || git init "$dir" >/dev/null 2>&1
-  git -C "$dir" config user.name "Test User"
-  git -C "$dir" config user.email "test@example.com"
-
-  cat << 'EOF' > "$dir/CHANGELOG.md"
-# Changelog
-## [unreleased]
-EOF
-  git -C "$dir" add CHANGELOG.md
-  git -C "$dir" commit -m "initial commit" >/dev/null 2>&1
-  git -C "$dir" tag "v2.1.0"
-
-  # Snapshot on main uses 'rc'
-  local output
-  output=$(python3 "$RELEASE_SCRIPT" snapshot --branch "main")
-  echo "$output" | grep -q "2.1.1-rc.1"
-
-  # Minor RC pre-release on main
-  output=$(python3 "$RELEASE_SCRIPT" snapshot --branch "main" --bump minor)
-  echo "$output" | grep -q "2.2.0-rc.1"
-
-  # Increment existing RC tag
-  git -C "$dir" tag "v2.2.0-rc.1"
-  output=$(python3 "$RELEASE_SCRIPT" snapshot --branch "main" --bump minor)
-  echo "$output" | grep -q "2.2.0-rc.2"
-
-  # Major RC pre-release on main
-  output=$(python3 "$RELEASE_SCRIPT" snapshot --branch "main" --bump major)
-  echo "$output" | grep -q "3.0.0-rc.1"
-
-  # Custom default branch also uses 'rc'
-  output=$(python3 "$RELEASE_SCRIPT" snapshot --branch "master" --default-branch "master")
-  echo "$output" | grep -q "2.1.1-rc.1"
-
-  # Non-default branch uses sanitized branch slug
-  output=$(python3 "$RELEASE_SCRIPT" snapshot --branch "feature/my_tool" --bump minor)
-  echo "$output" | grep -q "2.2.0-feature-my-tool.1"
-}
-
 echo "=== Running github-workflows Test Suite ==="
-run_test test_release_version_patch
-run_test test_snapshot_version_calculation
-run_test test_snapshot_rc_on_default_branch_and_bump
+run_test test_release_detects_patch_from_changelog
+run_test test_release_detects_minor_from_changelog
+run_test test_release_detects_major_from_changelog
+run_test test_release_fails_when_unreleased_empty
+run_test test_snapshot_detects_bump_and_falls_back_to_patch
 run_test test_dry_run_leaves_changelog_intact
+run_test test_legacy_v1_cli_compatibility
+run_test test_workflows_have_no_bump_dropdown
 run_test test_workflows_checkout_paths_valid
 run_test test_reusable_release_workflows_inherit_permissions
 

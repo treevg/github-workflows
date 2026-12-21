@@ -1,217 +1,311 @@
 #!/usr/bin/env python3
-import os
-import sys
-import re
-import datetime
-import subprocess
-import argparse
+"""Changelog-driven SemVer bumper and Keep a Changelog manager."""
 
-CHANGELOG_FILE = 'CHANGELOG.md'
+import argparse
+import datetime
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+CHANGELOG_PATH = Path("CHANGELOG.md")
+
+SECTION_RANKS = {
+    "breaking": 3,
+    "breaking change": 3,
+    "breaking changes": 3,
+    "removed": 3,
+    "added": 2,
+    "changed": 2,
+    "deprecated": 2,
+    "fixed": 1,
+    "security": 1,
+}
+RANK_TO_BUMP = {1: "patch", 2: "minor", 3: "major"}
+
+UNRELEASED_HEADING_RE = re.compile(r"^##\s*\[unreleased\]\s*$", re.IGNORECASE | re.MULTILINE)
+BREAKING_PREFIX_RE = re.compile(
+    r"^\s*(?:[-*+]|\d+\.)\s+(?:\*\*|__)?BREAKING(?:\s+CHANGES?)?(?:\*\*|__)?\s*:(?:\*\*|__)?",
+    re.IGNORECASE,
+)
+BREAKING_TAG_RE = re.compile(r"\[BREAKING(?:\s+CHANGES?)?\]", re.IGNORECASE)
+HORIZONTAL_RULE_RE = re.compile(r"^\s*(?:[-*_]\s*){3,}$")
+LINK_DEF_RE = re.compile(r"^\s*\[[^\]]+\]:\s+\S+")
+SEMVER_RE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)$")
+
+
+def git(*args):
+    """Run a git command and return stdout, or an empty string on error."""
+    try:
+        return subprocess.check_output(
+            ["git", *args],
+            stderr=subprocess.DEVNULL,
+            text=True,
+            errors="replace",
+        )
+    except Exception:
+        return ""
+
+
+def read_text(path):
+    """Read a UTF-8 file if it exists, otherwise return an empty string."""
+    return path.read_text(encoding="utf-8") if path.exists() else ""
+
+
+def extract_unreleased_section(content):
+    """Return the body under '## [unreleased]' up to the next level-1/2 heading, or None."""
+    match = UNRELEASED_HEADING_RE.search(content)
+    if not match:
+        return None
+
+    rest = content[match.end():]
+    next_heading = re.search(r"^#{1,2}\s+\S", rest, flags=re.MULTILINE)
+    return rest[:next_heading.start()] if next_heading else rest
+
+
+def detect_bump_from_changelog(path=CHANGELOG_PATH):
+    """
+    Inspect '## [unreleased]' in CHANGELOG.md and infer the required SemVer bump:
+      - major: '### Breaking' / '### Removed', or any entry with 'BREAKING:' / '[BREAKING]'
+      - minor: '### Added', '### Changed', '### Deprecated'
+      - patch: '### Fixed', '### Security', or other non-breaking entries
+
+    Returns (bump_level, reasons), or (None, []) when no unreleased entries exist.
+    """
+    section = extract_unreleased_section(read_text(path))
+    if section is None:
+        return None, []
+
+    # Strip HTML comments so template placeholders do not count as entries.
+    section = re.sub(r"<!--.*?-->", "", section, flags=re.DOTALL)
+
+    bump_rank = 0
+    current_section = None
+    reasons = []
+
+    def record(rank, reason):
+        nonlocal bump_rank
+        bump_rank = max(bump_rank, rank)
+        if reason not in reasons:
+            reasons.append(reason)
+
+    for line in section.splitlines():
+        stripped = line.strip()
+        if not stripped or HORIZONTAL_RULE_RE.match(stripped) or LINK_DEF_RE.match(stripped):
+            continue
+
+        heading_match = re.match(r"^#{3,6}\s+(.+?)\s*$", stripped)
+        if heading_match:
+            current_section = heading_match.group(1).strip().rstrip("#:").strip().lower()
+            continue
+
+        if BREAKING_PREFIX_RE.match(line) or BREAKING_TAG_RE.search(line):
+            record(3, "BREAKING flag")
+
+        if current_section and current_section.startswith("breaking"):
+            rank = 3
+        else:
+            rank = SECTION_RANKS.get(current_section, 1)
+
+        reason = f"### {current_section}" if current_section else "unreleased entry"
+        record(rank, reason)
+
+    if bump_rank == 0:
+        return None, []
+
+    return RANK_TO_BUMP[bump_rank], reasons
+
 
 def parse_semver(version_str):
-    parts = version_str.split('.')
+    parts = version_str.split(".")
     if len(parts) != 3:
         raise ValueError(f"Version '{version_str}' is not in SemVer format (X.Y.Z)")
     return int(parts[0]), int(parts[1]), int(parts[2])
 
+
 def get_latest_stable_version():
-    """
-    Finds the latest stable SemVer release version (X.Y.Z) in the repository.
-    Ignores pre-release and snapshot tags (e.g. 1.0.1-feature.1).
-    """
-    semver_pattern = re.compile(r'^v?(\d+)\.(\d+)\.(\d+)$')
-
-    # 1. Try tags reachable from HEAD
-    try:
-        tags = subprocess.check_output(
-            ["git", "tag", "--merged", "HEAD"],
-            stderr=subprocess.DEVNULL
-        ).decode('utf-8').splitlines()
+    """Find the highest stable SemVer tag (X.Y.Z), falling back to CHANGELOG.md then 0.1.0."""
+    for tag_args in (("--merged", "HEAD"), ("-l",)):
         stable_tags = []
-        for t in tags:
-            m = semver_pattern.match(t.strip())
-            if m:
-                stable_tags.append((int(m.group(1)), int(m.group(2)), int(m.group(3))))
+        for tag in git("tag", *tag_args).splitlines():
+            match = SEMVER_RE.match(tag.strip())
+            if match:
+                stable_tags.append(tuple(int(part) for part in match.groups()))
         if stable_tags:
-            stable_tags.sort()
-            latest = stable_tags[-1]
-            return f"{latest[0]}.{latest[1]}.{latest[2]}"
-    except Exception:
-        pass
+            major, minor, patch = max(stable_tags)
+            return f"{major}.{minor}.{patch}"
 
-    # 2. Try all tags in the repository
-    try:
-        tags = subprocess.check_output(
-            ["git", "tag", "-l"],
-            stderr=subprocess.DEVNULL
-        ).decode('utf-8').splitlines()
-        stable_tags = []
-        for t in tags:
-            m = semver_pattern.match(t.strip())
-            if m:
-                stable_tags.append((int(m.group(1)), int(m.group(2)), int(m.group(3))))
-        if stable_tags:
-            stable_tags.sort()
-            latest = stable_tags[-1]
-            return f"{latest[0]}.{latest[1]}.{latest[2]}"
-    except Exception:
-        pass
-
-    # 3. Try reading latest stable version heading from CHANGELOG.md
-    if os.path.exists(CHANGELOG_FILE):
-        try:
-            with open(CHANGELOG_FILE, 'r', encoding='utf-8') as f:
-                for line in f:
-                    m = re.match(r'^##\s*\[(\d+\.\d+\.\d+)\]', line.strip())
-                    if m:
-                        return m.group(1)
-        except Exception:
-            pass
+    changelog_match = re.search(r"^##\s*\[(\d+\.\d+\.\d+)\]", read_text(CHANGELOG_PATH), re.MULTILINE)
+    if changelog_match:
+        return changelog_match.group(1)
 
     return "0.1.0"
 
+
 def bump_semver(current_version, bump_type):
     major, minor, patch = parse_semver(current_version)
-    if bump_type == 'major':
-        major += 1
-        minor = 0
-        patch = 0
-    elif bump_type == 'minor':
-        minor += 1
-        patch = 0
-    elif bump_type == 'patch':
-        patch += 1
-    else:
-        raise ValueError(f"Unknown bump type: '{bump_type}'. Expected 'patch', 'minor', or 'major'.")
-    return f"{major}.{minor}.{patch}"
+    if bump_type == "major":
+        return f"{major + 1}.0.0"
+    if bump_type == "minor":
+        return f"{major}.{minor + 1}.0"
+    if bump_type == "patch":
+        return f"{major}.{minor}.{patch + 1}"
+    raise ValueError(f"Unknown bump type: '{bump_type}'. Expected 'patch', 'minor', or 'major'.")
 
-def get_current_branch(explicit_branch=None):
-    if explicit_branch:
-        return explicit_branch.strip()
-    
-    env_branch = os.environ.get('GITHUB_REF_NAME') or os.environ.get('BRANCH_NAME')
-    if env_branch:
-        return env_branch.strip()
-    
-    try:
-        branch = subprocess.check_output(
-            ["git", "branch", "--show-current"],
-            stderr=subprocess.DEVNULL
-        ).decode('utf-8').strip()
-        if branch:
-            return branch
-    except Exception:
-        pass
 
-    try:
-        branch = subprocess.check_output(
-            ["git", "rev-parse", "--abbrev-ref", "HEAD"],
-            stderr=subprocess.DEVNULL
-        ).decode('utf-8').strip()
-        if branch and branch != "HEAD":
-            return branch
-    except Exception:
-        pass
+def resolve_branch(explicit_branch=None):
+    rev_parse_branch = git("rev-parse", "--abbrev-ref", "HEAD").strip()
+    if rev_parse_branch == "HEAD":
+        rev_parse_branch = ""
 
+    for candidate in (
+        explicit_branch,
+        os.environ.get("GITHUB_REF_NAME"),
+        os.environ.get("BRANCH_NAME"),
+        git("branch", "--show-current"),
+        rev_parse_branch,
+    ):
+        if candidate and candidate.strip():
+            return candidate.strip()
     return "main"
 
-def sanitize_prerelease_label(raw_label):
-    slug = re.sub(r'[^0-9A-Za-z-]+', '-', raw_label.strip()).strip('-')
-    if not slug:
-        raise ValueError(f"Pre-release label '{raw_label}' contains no valid SemVer identifier characters.")
-    return slug
 
-def compute_snapshot_version(base_stable_version, branch_name, bump_type='patch', default_branch='main'):
-    bumped_base = bump_semver(base_stable_version, bump_type)
-    if branch_name.strip() == default_branch.strip():
-        prerelease_label = 'rc'
+def compute_snapshot_version(base_stable, branch, bump_type="patch", default_branch="main"):
+    bumped_base = bump_semver(base_stable, bump_type)
+    if branch.strip() == default_branch.strip():
+        label = "rc"
     else:
-        prerelease_label = sanitize_prerelease_label(branch_name)
+        label = re.sub(r"[^0-9A-Za-z-]+", "-", branch.strip()).strip("-")
+        if not label:
+            raise ValueError(f"Pre-release label '{branch}' contains no valid SemVer characters.")
 
-    tag_pattern = re.compile(rf"^v?{re.escape(bumped_base)}-{re.escape(prerelease_label)}\.(\d+)$")
+    tag_pattern = re.compile(rf"^v?{re.escape(bumped_base)}-{re.escape(label)}\.(\d+)$")
     suffixes = []
-    try:
-        tags = subprocess.check_output(
-            ["git", "tag", "-l"],
-            stderr=subprocess.DEVNULL
-        ).decode('utf-8').splitlines()
-        for t in tags:
-            m = tag_pattern.match(t.strip())
-            if m:
-                suffixes.append(int(m.group(1)))
-    except Exception:
-        pass
+    for tag in git("tag", "-l").splitlines():
+        match = tag_pattern.match(tag.strip())
+        if match:
+            suffixes.append(int(match.group(1)))
 
-    next_suffix = max(suffixes) + 1 if suffixes else 1
-    return f"{bumped_base}-{prerelease_label}.{next_suffix}"
+    next_suffix = max(suffixes, default=0) + 1
+    return f"{bumped_base}-{label}.{next_suffix}"
 
-def update_changelog_file(new_version):
+
+def update_changelog(new_version, path=CHANGELOG_PATH, require_unreleased=True):
     today = datetime.date.today().isoformat()
-    new_release_heading = f"## [{new_version}] -- {today}"
-    
-    if not os.path.exists(CHANGELOG_FILE):
-        content = f"# Changelog\n\n## [unreleased]\n\n{new_release_heading}\n"
+    new_heading = f"## [{new_version}] -- {today}"
+
+    if not path.exists():
+        if require_unreleased:
+            raise ValueError(f"Missing '## [unreleased]' heading in {path}.")
+        updated = f"# Changelog\n\n## [unreleased]\n\n{new_heading}\n"
     else:
-        with open(CHANGELOG_FILE, 'r', encoding='utf-8') as f:
-            content = f.read()
-
-        if re.search(r'^## \[unreleased\]\s*$', content, flags=re.MULTILINE):
-            content = re.sub(
-                r'^## \[unreleased\]\s*$',
-                f"## [unreleased]\n\n{new_release_heading}",
-                content,
-                count=1,
-                flags=re.MULTILINE
-            )
+        content = read_text(path)
+        if UNRELEASED_HEADING_RE.search(content):
+            updated = UNRELEASED_HEADING_RE.sub(f"## [unreleased]\n\n{new_heading}", content, count=1)
+        elif require_unreleased:
+            raise ValueError(f"Missing '## [unreleased]' heading in {path}.")
         else:
-            content = f"# Changelog\n\n## [unreleased]\n\n{new_release_heading}\n\n" + content
+            updated = f"# Changelog\n\n## [unreleased]\n\n{new_heading}\n\n" + content
 
-    with open(CHANGELOG_FILE, 'w', encoding='utf-8') as f:
-        f.write(content)
+    path.write_text(updated, encoding="utf-8")
+
 
 def main():
-    parser = argparse.ArgumentParser(description="SemVer bumper and Keep a Changelog manager")
-    parser.add_argument("action", choices=["patch", "minor", "major", "snapshot"],
-                        help="Action to perform: SemVer bump (patch, minor, major) for official release, or snapshot")
-    parser.add_argument("--branch", dest="branch", default=None,
-                        help="Branch name for snapshot pre-releases (auto-detected if omitted)")
-    parser.add_argument("--default-branch", dest="default_branch", default="main",
-                        help="Repository default branch name (snapshots from this branch use 'rc', default: main)")
-    parser.add_argument("--bump", dest="bump", choices=["patch", "minor", "major"], default="patch",
-                        help="Base SemVer bump for snapshot pre-releases (default: patch)")
-    parser.add_argument("-n", "--dry-run", dest="dry_run", action="store_true",
-                        help="Preview version calculation without modifying CHANGELOG.md")
-    
+    parser = argparse.ArgumentParser(
+        description="Changelog-driven SemVer bumper and Keep a Changelog manager"
+    )
+    parser.add_argument(
+        "action",
+        choices=["release", "snapshot", "patch", "minor", "major"],
+        metavar="{release,snapshot}",
+        help="Action to perform: 'release' (official release) or 'snapshot' (pre-release)",
+    )
+    parser.add_argument(
+        "--branch",
+        default=None,
+        help="Branch name for snapshot pre-releases (auto-detected if omitted)",
+    )
+    parser.add_argument(
+        "--default-branch",
+        default="main",
+        help="Repository default branch name (snapshots from this branch use 'rc', default: main)",
+    )
+    # Retained as a hidden legacy option so @v1 workflow callers cloning main keep working.
+    parser.add_argument(
+        "--bump",
+        choices=["patch", "minor", "major"],
+        default=None,
+        help=argparse.SUPPRESS,
+    )
+    parser.add_argument(
+        "-n",
+        "--dry-run",
+        action="store_true",
+        help="Preview version calculation without modifying CHANGELOG.md",
+    )
     args = parser.parse_args()
+
     current_stable = get_latest_stable_version()
+    detected_bump, reasons = detect_bump_from_changelog()
+    prefix = "[Dry Run] " if args.dry_run else ""
 
     if args.action == "snapshot":
-        branch = get_current_branch(args.branch)
+        branch = resolve_branch(args.branch)
+        if args.bump:
+            resolved_bump = args.bump
+            bump_source = "explicit --bump"
+        else:
+            resolved_bump = detected_bump or "patch"
+            bump_source = (
+                f"CHANGELOG.md: {', '.join(reasons)}"
+                if detected_bump
+                else "fallback: no unreleased changelog entries"
+            )
         new_version = compute_snapshot_version(
             current_stable,
             branch,
-            bump_type=args.bump,
+            bump_type=resolved_bump,
             default_branch=args.default_branch,
         )
-        prefix = "[Dry Run] " if args.dry_run else ""
-        print(f"{prefix}Snapshot pre-release ('{branch}', bump={args.bump}): {current_stable} -> {new_version}")
+        print(f"{prefix}Snapshot ('{branch}', bump={resolved_bump} [{bump_source}]): {current_stable} -> {new_version}")
         print(f"{prefix}CHANGELOG.md left untouched for snapshot release.")
-    else:
-        new_version = bump_semver(current_stable, args.action)
-        if args.dry_run:
-            print(f"[Dry Run] Official release SemVer bump ({args.action}): {current_stable} -> {new_version}")
-            print(f"[Dry Run] CHANGELOG.md would be updated with: ## [{new_version}] -- {datetime.date.today().isoformat()}")
-        else:
-            print(f"Official release SemVer bump ({args.action}): {current_stable} -> {new_version}")
-            update_changelog_file(new_version)
+    elif args.action == "release":
+        if not detected_bump:
+            print(
+                f"Error: No unreleased entries found under '## [unreleased]' in {CHANGELOG_PATH}. "
+                "Add entries under ### Breaking, ### Removed, ### Added, ### Changed, "
+                "### Deprecated, ### Fixed, or ### Security before releasing.",
+                file=sys.stderr,
+            )
+            sys.exit(1)
 
-    github_output = os.environ.get('GITHUB_OUTPUT')
+        resolved_bump = detected_bump
+        new_version = bump_semver(current_stable, resolved_bump)
+        print(f"{prefix}Release (bump={resolved_bump} [CHANGELOG.md: {', '.join(reasons)}]): {current_stable} -> {new_version}")
+        if args.dry_run:
+            print(f"{prefix}CHANGELOG.md would be updated with: ## [{new_version}] -- {datetime.date.today().isoformat()}")
+        else:
+            update_changelog(new_version)
+    else:
+        # Legacy explicit bump action (patch/minor/major) for @v1 workflow compatibility.
+        resolved_bump = args.action
+        new_version = bump_semver(current_stable, resolved_bump)
+        print(f"{prefix}Release (bump={resolved_bump} [explicit]): {current_stable} -> {new_version}")
+        if args.dry_run:
+            print(f"{prefix}CHANGELOG.md would be updated with: ## [{new_version}] -- {datetime.date.today().isoformat()}")
+        else:
+            update_changelog(new_version, require_unreleased=False)
+
+    github_output = os.environ.get("GITHUB_OUTPUT")
     if github_output:
-        with open(github_output, 'a', encoding='utf-8') as f:
+        with open(github_output, "a", encoding="utf-8") as f:
             f.write(f"version={new_version}\n")
+            f.write(f"bump={resolved_bump}\n")
 
     status_msg = "previewed" if args.dry_run else "prepared"
     print(f"Version v{new_version} {status_msg} successfully.")
 
-if __name__ == '__main__':
+
+if __name__ == "__main__":
     main()
