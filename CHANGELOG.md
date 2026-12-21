@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [unreleased]
 
+## [2.0.0] -- 2026-12-21
 ### Changed
 - Replaced manual `bump` dropdown selection in `release.yml`, `snapshot.yml`, and `release_version.py` with automatic changelog-driven SemVer bump detection (`detect_bump_from_changelog`) from `## [unreleased]` in `CHANGELOG.md`.
 
