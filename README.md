@@ -11,8 +11,8 @@ Consumer repositories reference these workflows directly with **~5 lines of YAML
 | Workflow | File | Description | Triggers |
 | :--- | :--- | :--- | :--- |
 | **🧪 CI** | `.github/workflows/ci.yml` | Cross-platform test matrix (Ubuntu + macOS) and PR changelog linter. | `workflow_call`, `push`, `pull_request` |
-| **🏷️ Release** | `.github/workflows/release.yml` | Git-tag SemVer bumping, changelog promotion, test/prep/deploy hooks, atomic commit/tag, and GitHub Release. | `workflow_call`, `workflow_dispatch` |
-| **📸 Snapshot** | `.github/workflows/snapshot.yml` | Pre-release (`1.3.4-rc.1` on `main`, `1.3.4-feature-name.1` on feature branches), staging deploy hook, and GitHub Pre-Release. | `workflow_call`, `workflow_dispatch` |
+| **🏷️ Release** | `.github/workflows/release.yml` | Changelog-driven SemVer bumping, changelog promotion, test/prep/deploy hooks, atomic commit/tag, and GitHub Release. | `workflow_call`, `workflow_dispatch` |
+| **📸 Snapshot** | `.github/workflows/snapshot.yml` | Changelog-driven pre-release (`1.3.4-rc.1` on `main`, `1.3.4-feature-name.1` on feature branches; falls back to `patch`), staging deploy hook, and GitHub Pre-Release. | `workflow_call`, `workflow_dispatch` |
 
 ---
 
@@ -33,7 +33,7 @@ on:
 
 jobs:
   ci:
-    uses: treevg/github-workflows/.github/workflows/ci.yml@v1
+    uses: treevg/github-workflows/.github/workflows/ci.yml@v2
 ```
 
 ### 2. `.github/workflows/release.yml`
@@ -43,15 +43,6 @@ name: 🏷️ Release
 on:
   workflow_dispatch:
     inputs:
-      bump:
-        description: 'SemVer Version Bump'
-        required: true
-        default: 'patch'
-        type: choice
-        options:
-          - patch
-          - minor
-          - major
       dry_run:
         description: 'Dry run (preview release without committing, tagging, or pushing)'
         required: false
@@ -60,9 +51,8 @@ on:
 
 jobs:
   release:
-    uses: treevg/github-workflows/.github/workflows/release.yml@v1
+    uses: treevg/github-workflows/.github/workflows/release.yml@v2
     with:
-      bump: ${{ inputs.bump }}
       dry_run: ${{ inputs.dry_run }}
     secrets: inherit
 ```
@@ -74,15 +64,6 @@ name: 📸 Snapshot
 on:
   workflow_dispatch:
     inputs:
-      bump:
-        description: 'Base SemVer bump for pre-release version'
-        required: false
-        default: 'patch'
-        type: choice
-        options:
-          - patch
-          - minor
-          - major
       run_tests:
         description: 'Run automated test suite before pre-release'
         required: false
@@ -96,15 +77,33 @@ on:
 
 jobs:
   snapshot:
-    uses: treevg/github-workflows/.github/workflows/snapshot.yml@v1
+    uses: treevg/github-workflows/.github/workflows/snapshot.yml@v2
     with:
-      bump: ${{ inputs.bump }}
       run_tests: ${{ inputs.run_tests }}
       dry_run: ${{ inputs.dry_run }}
     secrets: inherit
 ```
 
-> `bump` is optional (defaults to `patch`), so existing callers passing only `run_tests` and `dry_run` continue working unchanged. Snapshots triggered from the default branch (e.g. `main`) use `rc` as the pre-release identifier (e.g. `1.2.0-rc.1`) and never push `prepare-release` commits back to the default branch; snapshots from other branches use the sanitized branch name (e.g. `1.2.0-feature-name.1`).
+> Both workflows automatically infer the SemVer bump (`major`, `minor`, or `patch`) from `## [unreleased]` in `CHANGELOG.md` (snapshots fall back to `patch` when no unreleased entries exist). Snapshots triggered from the default branch (e.g. `main`) use `rc` as the pre-release identifier (e.g. `v1.2.0-rc.1`) and never push `prepare-release` commits back to the default branch; snapshots from other branches use the sanitized branch name (e.g. `v1.2.0-feature-name.1`).
+
+---
+
+## Changelog-Driven SemVer Versioning
+
+Instead of manually selecting `major`, `minor`, or `patch` from a workflow dropdown, `.github/scripts/release_version.py` inspects the `## [unreleased]` section of `CHANGELOG.md` (`detect_bump_from_changelog`) and selects the highest applicable SemVer bump:
+
+| SemVer Bump | Triggered By (under `## [unreleased]`) |
+| :--- | :--- |
+| **Major** (`X.0.0`) | Entries under `### Breaking` / `### Breaking Changes` or `### Removed`, **or** any entry flagged with `BREAKING:`, `BREAKING CHANGE:`, `**BREAKING:**`, or `[BREAKING]` (case-insensitive) |
+| **Minor** (`0.Y.0`) | Entries under `### Added`, `### Changed`, or `### Deprecated` |
+| **Patch** (`0.0.Z`) | Entries under `### Fixed` or `### Security` (or other non-breaking unreleased entries) |
+
+### Parsing rules & edge cases
+- **Precedence**: `major` > `minor` > `patch` (the highest bump level found in `## [unreleased]` wins).
+- **Empty headings & comments are ignored**: Empty `###` sections, HTML comments (`<!-- ... -->`), horizontal rules (`---`), and Markdown link definitions (`[unreleased]: https://...`) do not trigger a bump.
+- **Empty `## [unreleased]`**:
+  - **Release (`release.yml`)**: Fails with an error so an empty release cannot be published accidentally.
+  - **Snapshot (`snapshot.yml`)**: Falls back to `patch` so branch/RC pre-releases still work before changelog entries are written.
 
 ---
 
@@ -120,9 +119,9 @@ The shared workflows automatically detect and execute project-specific hooks loc
 
 ## Floating Major Version Tags (`v1`, `v2`, ...)
 
-Consumer workflows reference `@v1` so they automatically pick up non-breaking fixes and features within the same major version.
+Consumer workflows reference `@v2` so they automatically pick up non-breaking fixes and features within the same major version.
 
-`release.yml` supports an optional `update_major_tag` boolean input that force-updates the annotated `v<MAJOR>` tag (e.g. `v1` for `v1.2.3`) to point to each new official release:
+`release.yml` supports an optional `update_major_tag` boolean input that force-updates the annotated `v<MAJOR>` tag (e.g. `v2` for `v2.1.0`) to point to each new official release:
 
 - **Direct `workflow_dispatch`** (such as releasing this repository): defaults to `true`, so cutting a release automatically moves `v1` (or `v2`, etc.).
 - **Reusable `workflow_call`** (consumer repositories): defaults to `false`. Repositories that publish reusable actions or libraries can opt in by passing `update_major_tag: true` under `with:`:
@@ -130,9 +129,8 @@ Consumer workflows reference `@v1` so they automatically pick up non-breaking fi
 ```yaml
 jobs:
   release:
-    uses: treevg/github-workflows/.github/workflows/release.yml@v1
+    uses: treevg/github-workflows/.github/workflows/release.yml@v2
     with:
-      bump: ${{ inputs.bump }}
       dry_run: ${{ inputs.dry_run }}
       update_major_tag: true
     secrets: inherit

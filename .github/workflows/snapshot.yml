@@ -3,11 +3,6 @@ name: 📸 Snapshot
 on:
   workflow_call:
     inputs:
-      bump:
-        description: 'Base SemVer bump for pre-release version (patch, minor, major)'
-        required: false
-        type: string
-        default: 'patch'
       run_tests:
         description: 'Run automated test suite before pre-release'
         required: false
@@ -20,15 +15,6 @@ on:
         default: false
   workflow_dispatch:
     inputs:
-      bump:
-        description: 'Base SemVer bump for pre-release version'
-        required: false
-        default: 'patch'
-        type: choice
-        options:
-          - patch
-          - minor
-          - major
       run_tests:
         description: 'Run automated test suite before pre-release'
         required: false
@@ -82,9 +68,8 @@ jobs:
         env:
           SNAPSHOT_BRANCH: ${{ github.ref_name }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch || 'main' }}
-          SNAPSHOT_BUMP: ${{ inputs.bump || 'patch' }}
         run: |
-          ARGS=(snapshot --branch "$SNAPSHOT_BRANCH" --default-branch "$DEFAULT_BRANCH" --bump "$SNAPSHOT_BUMP")
+          ARGS=(snapshot --branch "$SNAPSHOT_BRANCH" --default-branch "$DEFAULT_BRANCH")
           if [ "${{ inputs.dry_run }}" = "true" ]; then
             ARGS+=(--dry-run)
           fi
@@ -122,6 +107,7 @@ jobs:
 
           if [ "${{ inputs.dry_run }}" = "true" ]; then
             echo "=== DRY RUN SNAPSHOT PREVIEW ==="
+            echo "Bump Level:       ${{ steps.version_bump.outputs.bump }}"
             echo "Snapshot Version: v$VERSION"
             echo "Branch Target:    origin/$CURRENT_BRANCH"
             echo "Tag & Pre-Release creation skipped in dry run."
