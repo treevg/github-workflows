@@ -7,6 +7,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 CHANGELOG_PATH = Path("CHANGELOG.md")
@@ -117,6 +118,22 @@ def detect_bump_from_changelog(path=CHANGELOG_PATH):
     return RANK_TO_BUMP[bump_rank], reasons
 
 
+def limit_bump_before_v1(bump_type, current_version):
+    """Treat breaking changes as a minor bump while the project is still at 0.y.z (SemVer, clause 4)."""
+    if bump_type == "major" and parse_semver(current_version)[0] == 0:
+        return "minor"
+    return bump_type
+
+
+def write_release_notes(path=CHANGELOG_PATH):
+    """Write the '## [unreleased]' body to a file outside the repository and return its path."""
+    section = extract_unreleased_section(read_text(path)) or ""
+    notes = re.sub(r"<!--.*?-->", "", section, flags=re.DOTALL).strip()
+    notes_path = Path(os.environ.get("RUNNER_TEMP") or tempfile.mkdtemp()) / "release-notes.md"
+    notes_path.write_text(f"{notes}\n" if notes else "", encoding="utf-8")
+    return notes_path
+
+
 def parse_semver(version_str):
     parts = version_str.split(".")
     if len(parts) != 3:
@@ -152,6 +169,20 @@ def bump_semver(current_version, bump_type):
     if bump_type == "patch":
         return f"{major}.{minor}.{patch + 1}"
     raise ValueError(f"Unknown bump type: '{bump_type}'. Expected 'patch', 'minor', or 'major'.")
+
+
+def validate_explicit_version(version_str, current_version):
+    """Return an explicitly requested version as X.Y.Z, or raise if it is malformed, not newer, or taken."""
+    match = SEMVER_RE.match(version_str.strip())
+    if not match:
+        raise ValueError(f"Version '{version_str}' is not in SemVer format (X.Y.Z).")
+    requested = tuple(int(part) for part in match.groups())
+    version = ".".join(str(part) for part in requested)
+    if requested <= parse_semver(current_version):
+        raise ValueError(f"Version {version} must be higher than the latest version {current_version}.")
+    if git("tag", "-l", f"v{version}", version).strip():
+        raise ValueError(f"Tag for version {version} already exists.")
+    return version
 
 
 def resolve_branch(explicit_branch=None):
@@ -231,6 +262,11 @@ def main():
         default="main",
         help="Repository default branch name (snapshots from this branch use 'rc', default: main)",
     )
+    parser.add_argument(
+        "--version",
+        default=None,
+        help="Exact version for 'release' (X.Y.Z) instead of the bump inferred from CHANGELOG.md",
+    )
     # Retained as a hidden legacy option so @v1 workflow callers cloning main keep working.
     parser.add_argument(
         "--bump",
@@ -248,6 +284,12 @@ def main():
 
     current_stable = get_latest_stable_version()
     detected_bump, reasons = detect_bump_from_changelog()
+    limited_bump = limit_bump_before_v1(detected_bump, current_stable)
+    if limited_bump != detected_bump:
+        detected_bump = limited_bump
+        reasons.append("minor instead of major before 1.0.0")
+    # Read the notes before update_changelog() moves the entries under the new version heading.
+    notes_path = write_release_notes() if args.action != "snapshot" else None
     prefix = "[Dry Run] " if args.dry_run else ""
 
     if args.action == "snapshot":
@@ -280,9 +322,19 @@ def main():
             )
             sys.exit(1)
 
-        resolved_bump = detected_bump
-        new_version = bump_semver(current_stable, resolved_bump)
-        print(f"{prefix}Release (bump={resolved_bump} [CHANGELOG.md: {', '.join(reasons)}]): {current_stable} -> {new_version}")
+        if args.version:
+            resolved_bump = "explicit"
+            try:
+                new_version = validate_explicit_version(args.version, current_stable)
+            except ValueError as error:
+                print(f"Error: {error}", file=sys.stderr)
+                sys.exit(1)
+            bump_source = "--version"
+        else:
+            resolved_bump = detected_bump
+            new_version = bump_semver(current_stable, resolved_bump)
+            bump_source = f"CHANGELOG.md: {', '.join(reasons)}"
+        print(f"{prefix}Release (bump={resolved_bump} [{bump_source}]): {current_stable} -> {new_version}")
         if args.dry_run:
             print(f"{prefix}CHANGELOG.md would be updated with: ## [{new_version}] -- {datetime.date.today().isoformat()}")
         else:
@@ -302,6 +354,8 @@ def main():
         with open(github_output, "a", encoding="utf-8") as f:
             f.write(f"version={new_version}\n")
             f.write(f"bump={resolved_bump}\n")
+            if notes_path:
+                f.write(f"notes_path={notes_path}\n")
 
     status_msg = "previewed" if args.dry_run else "prepared"
     print(f"Version v{new_version} {status_msg} successfully.")

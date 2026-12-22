@@ -8,6 +8,11 @@ on:
         required: false
         type: boolean
         default: true
+      runners:
+        description: 'JSON array of runner labels for the test matrix'
+        required: false
+        type: string
+        default: '["ubuntu-latest", "macos-latest"]'
   push:
     branches: [ main ]
   pull_request:
@@ -21,9 +26,10 @@ jobs:
   test:
     name: Test Suite (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     strategy:
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: ${{ fromJSON(inputs.runners || '["ubuntu-latest", "macos-latest"]') }}
     steps:
       - name: 📥 Checkout repository
         uses: actions/checkout@v4
@@ -41,6 +47,7 @@ jobs:
   changelog:
     name: 📝 Lint Changelog (PR)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     if: github.event_name == 'pull_request' && (inputs.check_changelog == null || inputs.check_changelog == true)
     steps:
       - name: 📥 Checkout repository
@@ -49,9 +56,12 @@ jobs:
           fetch-depth: 0
 
       - name: 🔍 Verify CHANGELOG.md was updated
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          BASE_REF: ${{ github.base_ref }}
         run: |
           # Allow explicit bypass if PR title contains [skip changelog]
-          if echo "${{ github.event.pull_request.title }}" | grep -iq "\[skip changelog\]"; then
+          if printf '%s\n' "$PR_TITLE" | grep -iq "\[skip changelog\]"; then
             echo "Skipping changelog check: '[skip changelog]' found in PR title."
             exit 0
           fi
@@ -62,10 +72,10 @@ jobs:
           fi
 
           # Ensure base branch ref is available
-          git fetch origin ${{ github.base_ref }}:refs/remotes/origin/${{ github.base_ref }} || true
+          git fetch origin "$BASE_REF:refs/remotes/origin/$BASE_REF" || true
 
           # Check if CHANGELOG.md was modified in this pull request
-          if git diff --name-only origin/${{ github.base_ref }}...HEAD | grep -q "^CHANGELOG\.md$"; then
+          if git diff --name-only "origin/$BASE_REF...HEAD" | grep -q "^CHANGELOG\.md$"; then
             echo "✓ CHANGELOG.md has been modified in this pull request."
           else
             echo "::error file=CHANGELOG.md::No changes detected in CHANGELOG.md! Please document your changes under '## [unreleased]' (or include '[skip changelog]' in the PR title if exempt)."
