@@ -5,6 +5,8 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [unreleased]
+
+## [2.1.0] -- 2026-12-22
 ### Added
 - `version` input in `release.yml` (`--version` in `release_version.py`) to release an exact version such as `0.9.0` instead of the inferred bump.
 - `version` output in `release.yml` and `snapshot.yml`, so caller workflows can deploy exactly that version.
