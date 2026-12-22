@@ -35,6 +35,9 @@ on:
 # without stripping them or breaking callers with narrower permissions.
 
 jobs:
+  # Pushes the snapshot tag (and branch prep commit on non-default branches) atomically
+  # before deploying and publishing. If publishing fails, "Re-run failed jobs" repeats
+  # only the publish job for the same tag.
   snapshot:
     name: 🧪 Create Snapshot Pre-Release
     runs-on: ubuntu-latest
@@ -46,7 +49,7 @@ jobs:
       version: ${{ steps.version_bump.outputs.version }}
     steps:
       - name: 📥 Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
           token: ${{ secrets.GITHUB_TOKEN }}
@@ -67,7 +70,7 @@ jobs:
           git -C "$TOOLS_DIR" checkout -q FETCH_HEAD
 
       - name: 🐍 Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.x'
 
@@ -85,26 +88,18 @@ jobs:
           python3 "$RUNNER_TEMP/github-workflows/.github/scripts/release_version.py" "${ARGS[@]}"
 
       - name: 🧪 Run Automated Tests
-        if: ${{ (inputs.run_tests == null || inputs.run_tests != false) && hashFiles('.ci/actions/run-tests/action.yml') != '' }}
-        uses: ./.ci/actions/run-tests
+        if: ${{ (inputs.run_tests == null || inputs.run_tests != false) && hashFiles('.github/actions/run-tests/action.yml') != '' }}
+        uses: ./.github/actions/run-tests
 
       - name: ✏️ Prepare Snapshot Codebase Changes
-        if: ${{ inputs.dry_run != true && hashFiles('.ci/actions/prepare-release/action.yml') != '' }}
-        uses: ./.ci/actions/prepare-release
+        if: ${{ inputs.dry_run != true && hashFiles('.github/actions/prepare-release/action.yml') != '' }}
+        uses: ./.github/actions/prepare-release
         with:
           version: ${{ steps.version_bump.outputs.version }}
           is_prerelease: 'true'
 
-      - name: 🧪 Deploy Snapshot / Staging
-        if: ${{ inputs.dry_run != true && hashFiles('.ci/actions/deploy/action.yml') != '' }}
-        uses: ./.ci/actions/deploy
-        with:
-          target: staging
-          version: ${{ steps.version_bump.outputs.version }}
-
-      - name: 🏷️ Tag & Publish Pre-Release
+      - name: 🏷️ Commit, Tag & Push Snapshot
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CURRENT_BRANCH: ${{ github.ref_name }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch || 'main' }}
           VERSION: ${{ steps.version_bump.outputs.version }}
@@ -147,7 +142,42 @@ jobs:
           # Either the tag and the branch update both arrive, or neither does.
           git push --atomic origin "${REFS[@]}"
 
+  publish:
+    name: 📦 Deploy & Publish Pre-Release
+    needs: snapshot
+    if: ${{ inputs.dry_run != true }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    concurrency:
+      group: github-workflows-snapshot-publish
+      cancel-in-progress: false
+    env:
+      VERSION: ${{ needs.snapshot.outputs.version }}
+    steps:
+      - name: 📥 Checkout snapshot tag
+        uses: actions/checkout@v7
+        with:
+          ref: refs/tags/v${{ needs.snapshot.outputs.version }}
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: 🧪 Deploy Snapshot / Staging
+        if: hashFiles('.github/actions/deploy/action.yml') != ''
+        uses: ./.github/actions/deploy
+        with:
+          target: staging
+          version: ${{ needs.snapshot.outputs.version }}
+
+      - name: 📦 Publish GitHub Pre-Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            echo "Pre-release v$VERSION already exists (re-run)."
+            exit 0
+          fi
           gh release create "v$VERSION" \
+            --verify-tag \
             --title "Release v$VERSION" \
             --prerelease \
             --generate-notes

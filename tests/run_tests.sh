@@ -405,6 +405,21 @@ test_reusable_release_workflows_inherit_permissions() {
   done
 }
 
+test_workflows_use_github_actions_hooks_only() {
+  grep -q "uses: ./.github/actions/run-tests" "$REPO_ROOT/.github/workflows/ci.yml"
+
+  for wf in release.yml snapshot.yml; do
+    for hook in run-tests prepare-release deploy; do
+      grep -q "uses: ./.github/actions/$hook" "$REPO_ROOT/.github/workflows/$wf"
+    done
+  done
+
+  if grep -rn "\.ci/actions" "$REPO_ROOT/.github/workflows" >/dev/null 2>&1; then
+    echo "Workflows must not reference legacy .ci/actions paths" >&2
+    return 1
+  fi
+}
+
 echo "=== Running github-workflows Test Suite ==="
 run_test test_harness_reports_failure_in_the_middle_of_a_test
 run_test test_release_detects_patch_from_changelog
@@ -421,6 +436,7 @@ run_test test_workflows_do_not_interpolate_untrusted_input_in_scripts
 run_test test_workflows_have_no_bump_dropdown
 run_test test_workflows_checkout_paths_valid
 run_test test_reusable_release_workflows_inherit_permissions
+run_test test_workflows_use_github_actions_hooks_only
 
 echo ""
 echo "Total:  $TOTAL_TESTS"
