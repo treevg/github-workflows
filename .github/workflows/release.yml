@@ -60,7 +60,7 @@ jobs:
       notes: ${{ steps.notes.outputs.notes }}
     steps:
       - name: 📥 Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
           token: ${{ secrets.GITHUB_TOKEN }}
@@ -81,7 +81,7 @@ jobs:
           git -C "$TOOLS_DIR" checkout -q FETCH_HEAD
 
       - name: 🐍 Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.x'
 
@@ -113,12 +113,12 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: 🧪 Run Automated Tests
-        if: hashFiles('.ci/actions/run-tests/action.yml') != ''
-        uses: ./.ci/actions/run-tests
+        if: hashFiles('.github/actions/run-tests/action.yml') != ''
+        uses: ./.github/actions/run-tests
 
       - name: ✏️ Prepare Release Codebase Changes
-        if: ${{ inputs.dry_run != true && hashFiles('.ci/actions/prepare-release/action.yml') != '' }}
-        uses: ./.ci/actions/prepare-release
+        if: ${{ inputs.dry_run != true && hashFiles('.github/actions/prepare-release/action.yml') != '' }}
+        uses: ./.github/actions/prepare-release
         with:
           version: ${{ steps.version_bump.outputs.version }}
           is_prerelease: 'false'
@@ -171,15 +171,15 @@ jobs:
       VERSION: ${{ needs.release.outputs.version }}
     steps:
       - name: 📥 Checkout release tag
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: refs/tags/v${{ needs.release.outputs.version }}
           fetch-depth: 0
           token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: 🚀 Deploy Production Release
-        if: hashFiles('.ci/actions/deploy/action.yml') != ''
-        uses: ./.ci/actions/deploy
+        if: hashFiles('.github/actions/deploy/action.yml') != ''
+        uses: ./.github/actions/deploy
         with:
           target: production
           version: ${{ needs.release.outputs.version }}

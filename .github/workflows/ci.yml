@@ -32,14 +32,14 @@ jobs:
         os: ${{ fromJSON(inputs.runners || '["ubuntu-latest", "macos-latest"]') }}
     steps:
       - name: 📥 Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: 🧪 Run Automated Tests
-        if: hashFiles('.ci/actions/run-tests/action.yml') != ''
-        uses: ./.ci/actions/run-tests
+        if: hashFiles('.github/actions/run-tests/action.yml') != ''
+        uses: ./.github/actions/run-tests
 
       - name: 🧪 Fallback Test Runner
-        if: hashFiles('.ci/actions/run-tests/action.yml') == '' && hashFiles('tests/run_tests.sh') != ''
+        if: hashFiles('.github/actions/run-tests/action.yml') == '' && hashFiles('tests/run_tests.sh') != ''
         run: |
           chmod +x tests/run_tests.sh
           ./tests/run_tests.sh
@@ -51,7 +51,7 @@ jobs:
     if: github.event_name == 'pull_request' && (inputs.check_changelog == null || inputs.check_changelog == true)
     steps:
       - name: 📥 Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 

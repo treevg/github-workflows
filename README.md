@@ -33,7 +33,7 @@ on:
 
 jobs:
   ci:
-    uses: treevg/github-workflows/.github/workflows/ci.yml@v2
+    uses: treevg/github-workflows/.github/workflows/ci.yml@v3
 ```
 
 ### 2. `.github/workflows/release.yml`
@@ -59,7 +59,7 @@ permissions:
 
 jobs:
   release:
-    uses: treevg/github-workflows/.github/workflows/release.yml@v2
+    uses: treevg/github-workflows/.github/workflows/release.yml@v3
     with:
       version: ${{ inputs.version }}
       dry_run: ${{ inputs.dry_run }}
@@ -88,7 +88,7 @@ permissions:
 
 jobs:
   snapshot:
-    uses: treevg/github-workflows/.github/workflows/snapshot.yml@v2
+    uses: treevg/github-workflows/.github/workflows/snapshot.yml@v3
     with:
       run_tests: ${{ inputs.run_tests }}
       dry_run: ${{ inputs.dry_run }}
@@ -121,12 +121,12 @@ Pass `version: X.Y.Z` to `release.yml` to skip the inferred bump, for example fo
 
 ---
 
-## Release Order & Re-Runs
+## Release & Snapshot Order & Re-Runs
 
-`release.yml` runs two jobs:
+Both `release.yml` and `snapshot.yml` run two jobs:
 
-1. **Create Release & Tag**: version, tests, `prepare-release`, then commit and tag in one atomic push.
-2. **Deploy & Publish**: checks out the new tag, runs the `deploy` hook, creates the GitHub Release (changelog entries plus GitHub's pull request list) and moves the floating major tag.
+1. **Create Release / Snapshot & Tag**: version, tests, `prepare-release`, then commit and tag in one atomic push.
+2. **Deploy & Publish**: checks out the new tag, runs the `deploy` hook, creates the GitHub Release / Pre-Release (official releases prepend changelog entries to GitHub's pull request list) and—on official releases—moves the floating major tag.
 
 If the second job fails, use **Re-run failed jobs**: it repeats the deployment for the same tag. The `deploy` hook starts from a fresh checkout, so it must not rely on untracked files from `run-tests` or `prepare-release`.
 
@@ -134,13 +134,13 @@ Both `release.yml` and `snapshot.yml` return the version as the output `version`
 
 ---
 
-## Project Customization Hooks (`.ci/actions/`)
+## Project Customization Hooks (`.github/actions/`)
 
-The shared workflows automatically detect and execute project-specific hooks located in `.ci/actions/` within the consumer repository:
+The shared workflows automatically detect and execute project-specific hooks located in `.github/actions/` within the consumer repository:
 
-- **`.ci/actions/run-tests/action.yml`**: Custom test execution (pytest, npm test, cargo test, ./tests/run_tests.sh). If omitted, falls back to `tests/run_tests.sh` if present.
-- **`.ci/actions/prepare-release/action.yml`**: On-the-fly codebase modifications (e.g. bumping package.json, Cargo.toml). Any tracked files modified here are automatically committed before release.
-- **`.ci/actions/deploy/action.yml`**: Deployment execution for staging (`inputs.target == 'staging'`) and production (`inputs.target == 'production'`).
+- **`.github/actions/run-tests/action.yml`**: Custom test execution (pytest, npm test, cargo test, ./tests/run_tests.sh). If omitted, falls back to `tests/run_tests.sh` if present.
+- **`.github/actions/prepare-release/action.yml`**: On-the-fly codebase modifications (e.g. bumping package.json, Cargo.toml). Any tracked files modified here are automatically committed before release.
+- **`.github/actions/deploy/action.yml`**: Deployment execution for staging (`inputs.target == 'staging'`) and production (`inputs.target == 'production'`).
 
 ### Deployments that need custom secrets
 
@@ -149,7 +149,7 @@ The hooks are composite actions: they can use `github.token`, but not the `secre
 ```yaml
 jobs:
   release:
-    uses: treevg/github-workflows/.github/workflows/release.yml@v2
+    uses: treevg/github-workflows/.github/workflows/release.yml@v3
     with:
       dry_run: ${{ inputs.dry_run }}
 
@@ -158,7 +158,7 @@ jobs:
     if: ${{ !inputs.dry_run }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: v${{ needs.release.outputs.version }}
       - run: ./deploy.sh "$VERSION"
@@ -182,19 +182,19 @@ jobs:
 
 ## Floating Major Version Tags (`v1`, `v2`, ...)
 
-To review every update yourself, reference a commit SHA instead of `@v2`. `release_version.py` is always loaded from the same repository and commit as the workflow, also in a fork.
+To review every update yourself, reference a commit SHA instead of `@v3`. `release_version.py` is always loaded from the same repository and commit as the workflow, also in a fork.
 
-Consumer workflows reference `@v2` so they automatically pick up non-breaking fixes and features within the same major version.
+Consumer workflows reference `@v3` so they automatically pick up non-breaking fixes and features within the same major version.
 
-`release.yml` supports an optional `update_major_tag` boolean input that force-updates the annotated `v<MAJOR>` tag (e.g. `v2` for `v2.1.0`) to point to each new official release:
+`release.yml` supports an optional `update_major_tag` boolean input that force-updates the annotated `v<MAJOR>` tag (e.g. `v3` for `v3.1.0`) to point to each new official release:
 
-- **Direct `workflow_dispatch`** (such as releasing this repository): defaults to `true`, so cutting a release automatically moves `v1` (or `v2`, etc.).
+- **Direct `workflow_dispatch`** (such as releasing this repository): defaults to `true`, so cutting a release automatically moves `v1` (or `v2`, `v3`, etc.).
 - **Reusable `workflow_call`** (consumer repositories): defaults to `false`. Repositories that publish reusable actions or libraries can opt in by passing `update_major_tag: true` under `with:`:
 
 ```yaml
 jobs:
   release:
-    uses: treevg/github-workflows/.github/workflows/release.yml@v2
+    uses: treevg/github-workflows/.github/workflows/release.yml@v3
     with:
       dry_run: ${{ inputs.dry_run }}
       update_major_tag: true
@@ -204,4 +204,4 @@ jobs:
 
 ## Permissions
 
-`release.yml` and `snapshot.yml` intentionally omit a top-level `permissions:` block so reusable workflow calls inherit whatever scopes the caller workflow grants. Caller workflows should grant at least `contents: write`, plus any extra scopes required by `.ci/actions/deploy` (for example, `packages: write` when pushing to GHCR).
+`release.yml` and `snapshot.yml` intentionally omit a top-level `permissions:` block so reusable workflow calls inherit whatever scopes the caller workflow grants. Caller workflows should grant at least `contents: write`, plus any extra scopes required by `.github/actions/deploy` (for example, `packages: write` when pushing to GHCR).
