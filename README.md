@@ -142,6 +142,31 @@ The shared workflows automatically detect and execute project-specific hooks loc
 - **`.ci/actions/prepare-release/action.yml`**: On-the-fly codebase modifications (e.g. bumping package.json, Cargo.toml). Any tracked files modified here are automatically committed before release.
 - **`.ci/actions/deploy/action.yml`**: Deployment execution for staging (`inputs.target == 'staging'`) and production (`inputs.target == 'production'`).
 
+### Deployments that need custom secrets
+
+The hooks are composite actions: they can use `github.token`, but not the `secrets` context, and the workflows only pass them `target` and `version`. `secrets: inherit` does not change that. If a deployment needs its own secrets (such as `NPM_TOKEN`), run it as a separate job in the caller workflow:
+
+```yaml
+jobs:
+  release:
+    uses: treevg/github-workflows/.github/workflows/release.yml@v2
+    with:
+      dry_run: ${{ inputs.dry_run }}
+
+  deploy:
+    needs: release
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: v${{ needs.release.outputs.version }}
+      - run: ./deploy.sh "$VERSION"
+        env:
+          VERSION: ${{ needs.release.outputs.version }}
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+```
+
 ---
 
 ## CI Runners
@@ -157,7 +182,7 @@ The shared workflows automatically detect and execute project-specific hooks loc
 
 ## Floating Major Version Tags (`v1`, `v2`, ...)
 
-To review every update yourself, reference a commit SHA instead of `@v2`. `release_version.py` is always loaded from the same commit as the workflow.
+To review every update yourself, reference a commit SHA instead of `@v2`. `release_version.py` is always loaded from the same repository and commit as the workflow, also in a fork.
 
 Consumer workflows reference `@v2` so they automatically pick up non-breaking fixes and features within the same major version.
 

@@ -288,8 +288,7 @@ def main():
     if limited_bump != detected_bump:
         detected_bump = limited_bump
         reasons.append("minor instead of major before 1.0.0")
-    # Read the notes before update_changelog() moves the entries under the new version heading.
-    notes_path = write_release_notes() if args.action != "snapshot" else None
+    notes_path = None
     prefix = "[Dry Run] " if args.dry_run else ""
 
     if args.action == "snapshot":
@@ -335,6 +334,8 @@ def main():
             new_version = bump_semver(current_stable, resolved_bump)
             bump_source = f"CHANGELOG.md: {', '.join(reasons)}"
         print(f"{prefix}Release (bump={resolved_bump} [{bump_source}]): {current_stable} -> {new_version}")
+        # Before update_changelog(), which moves the entries under the new version heading.
+        notes_path = write_release_notes()
         if args.dry_run:
             print(f"{prefix}CHANGELOG.md would be updated with: ## [{new_version}] -- {datetime.date.today().isoformat()}")
         else:
@@ -344,6 +345,7 @@ def main():
         resolved_bump = args.action
         new_version = bump_semver(current_stable, resolved_bump)
         print(f"{prefix}Release (bump={resolved_bump} [explicit]): {current_stable} -> {new_version}")
+        notes_path = write_release_notes()
         if args.dry_run:
             print(f"{prefix}CHANGELOG.md would be updated with: ## [{new_version}] -- {datetime.date.today().isoformat()}")
         else:

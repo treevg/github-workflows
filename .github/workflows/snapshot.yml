@@ -51,18 +51,19 @@ jobs:
           fetch-depth: 0
           token: ${{ secrets.GITHUB_TOKEN }}
 
-      # Same commit as this workflow file, so pinning the workflow also pins the script.
+      # Same repository and commit as this workflow file, so pinning the workflow also pins the script.
       - name: 📥 Fetch Framework Tools
         env:
           GIT_TERMINAL_PROMPT: 0
-          TOOLS_URL: ${{ github.server_url }}/treevg/github-workflows.git
+          TOOLS_REPOSITORY: ${{ job.workflow_repository }}
           TOOLS_SHA: ${{ job.workflow_sha }}
         run: |
+          : "${TOOLS_REPOSITORY:?job.workflow_repository is empty}"
           : "${TOOLS_SHA:?job.workflow_sha is empty}"
           TOOLS_DIR="$RUNNER_TEMP/github-workflows"
           rm -rf "$TOOLS_DIR"
           git init -q "$TOOLS_DIR"
-          git -C "$TOOLS_DIR" fetch -q --depth 1 "$TOOLS_URL" "$TOOLS_SHA"
+          git -C "$TOOLS_DIR" fetch -q --depth 1 "$GITHUB_SERVER_URL/$TOOLS_REPOSITORY.git" "$TOOLS_SHA"
           git -C "$TOOLS_DIR" checkout -q FETCH_HEAD
 
       - name: 🐍 Set up Python

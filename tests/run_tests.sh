@@ -143,10 +143,12 @@ test_release_fails_when_unreleased_empty() {
 EOF
   init_repo "$dir" "v1.0.0"
 
-  if python3 "$RELEASE_SCRIPT" release >/dev/null 2>&1; then
+  mkdir "$dir/runner_temp"
+  if RUNNER_TEMP="$dir/runner_temp" python3 "$RELEASE_SCRIPT" release >/dev/null 2>&1; then
     echo "Expected release to fail when no unreleased entries exist" >&2
     return 1
   fi
+  [ ! -e "$dir/runner_temp/release-notes.md" ]
 
   ! grep -q "^## \[1.0.1\]" "$dir/CHANGELOG.md"
 }

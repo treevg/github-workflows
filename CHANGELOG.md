@@ -19,7 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 - GitHub Releases now contain the changelog entries; `release_version.py` never set the `notes_path` that `release.yml` expected.
 - The test runner reports assertions that fail in the middle of a test. Before, only the last command of a test counted.
-- `release_version.py` is loaded from the same commit as the workflow instead of the latest `main`.
+- `release_version.py` is loaded from the same repository and commit as the workflow instead of the latest `main` of `treevg/github-workflows`.
 - README examples grant `contents: write` and no longer pass all secrets.
 
 ### Security
