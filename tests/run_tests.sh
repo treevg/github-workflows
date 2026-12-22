@@ -17,7 +17,15 @@ run_test() {
   local temp_dir
   temp_dir=$(mktemp -d)
 
-  if (cd "$temp_dir" && "$test_name" "$temp_dir"); then
+  # Run the test outside of an `if` condition: bash ignores `set -e` inside conditions,
+  # so a failing assertion in the middle of a test would go unnoticed.
+  local status=0
+  set +e
+  (set -e; cd "$temp_dir"; "$test_name" "$temp_dir")
+  status=$?
+  set -e
+
+  if [ "$status" -eq 0 ]; then
     echo "✓ PASSED"
     PASSED_TESTS=$((PASSED_TESTS + 1))
   else
@@ -36,6 +44,16 @@ init_repo() {
   git -C "$dir" add CHANGELOG.md
   git -C "$dir" commit -m "initial commit" >/dev/null 2>&1
   git -C "$dir" tag "$tag"
+}
+
+test_harness_reports_failure_in_the_middle_of_a_test() {
+  failing_probe() {
+    false
+    true
+  }
+  FAILED_TESTS=0
+  run_test failing_probe >/dev/null
+  [ "$FAILED_TESTS" -eq 1 ]
 }
 
 test_release_detects_patch_from_changelog() {
@@ -125,10 +143,12 @@ test_release_fails_when_unreleased_empty() {
 EOF
   init_repo "$dir" "v1.0.0"
 
-  if python3 "$RELEASE_SCRIPT" release >/dev/null 2>&1; then
+  mkdir "$dir/runner_temp"
+  if RUNNER_TEMP="$dir/runner_temp" python3 "$RELEASE_SCRIPT" release >/dev/null 2>&1; then
     echo "Expected release to fail when no unreleased entries exist" >&2
     return 1
   fi
+  [ ! -e "$dir/runner_temp/release-notes.md" ]
 
   ! grep -q "^## \[1.0.1\]" "$dir/CHANGELOG.md"
 }
@@ -222,6 +242,96 @@ EOF
   grep -q "^## \[1.0.1\]" "$dir/CHANGELOG.md"
 }
 
+test_release_accepts_explicit_version() {
+  local dir="$1"
+  cat << 'EOF' > "$dir/CHANGELOG.md"
+# Changelog
+## [unreleased]
+### Added
+- First beta
+EOF
+  init_repo "$dir" "v0.1.1"
+
+  local gh_out="$dir/github_output.txt"
+  GITHUB_OUTPUT="$gh_out" python3 "$RELEASE_SCRIPT" release --version v0.9.0 --dry-run >/dev/null
+  grep -q "^version=0.9.0$" "$gh_out"
+
+  # A tag on another branch still blocks the version
+  git -C "$dir" checkout -q -b other
+  git -C "$dir" commit -q --allow-empty -m "other branch"
+  git -C "$dir" tag "v0.8.0"
+  git -C "$dir" checkout -q -
+
+  # Not newer, malformed and already tagged versions are rejected without touching the changelog
+  local bad
+  for bad in 0.1.1 0.1.0 0.9 0.9.0-rc.1 '1.0.0;id' 0.8.0; do
+    if python3 "$RELEASE_SCRIPT" release --version "$bad" >/dev/null 2>&1; then
+      echo "Expected version '$bad' to be rejected" >&2
+      return 1
+    fi
+  done
+  git -C "$dir" diff --exit-code >/dev/null
+
+  python3 "$RELEASE_SCRIPT" release --version 0.9.0 >/dev/null
+  grep -q "^## \[0.9.0\]" "$dir/CHANGELOG.md"
+}
+
+test_breaking_change_before_v1_is_a_minor_bump() {
+  local dir="$1"
+  cat << 'EOF' > "$dir/CHANGELOG.md"
+# Changelog
+## [unreleased]
+### Removed
+- Legacy flag
+EOF
+  init_repo "$dir" "v0.4.2"
+
+  local output
+  output=$(python3 "$RELEASE_SCRIPT" release --dry-run)
+  echo "$output" | grep -q "0.4.2 -> 0.5.0"
+  output=$(python3 "$RELEASE_SCRIPT" snapshot --branch main)
+  echo "$output" | grep -q "0.5.0-rc.1"
+
+  git -C "$dir" tag "v1.0.0"
+  output=$(python3 "$RELEASE_SCRIPT" release --dry-run)
+  echo "$output" | grep -q "1.0.0 -> 2.0.0"
+}
+
+test_release_notes_contain_unreleased_entries_only() {
+  local dir="$1"
+  cat << 'EOF' > "$dir/CHANGELOG.md"
+# Changelog
+## [unreleased]
+<!-- placeholder -->
+### Added
+- New export command
+
+## [1.0.0] -- 2026-01-01
+### Added
+- Initial release
+EOF
+  init_repo "$dir" "v1.0.0"
+
+  mkdir "$dir/runner_temp"
+  local gh_out="$dir/github_output.txt"
+  RUNNER_TEMP="$dir/runner_temp" GITHUB_OUTPUT="$gh_out" python3 "$RELEASE_SCRIPT" release >/dev/null
+  local notes
+  notes=$(sed -n 's/^notes_path=//p' "$gh_out")
+  [ "$(cat "$notes")" = "$(printf '### Added\n- New export command')" ]
+}
+
+test_workflows_do_not_interpolate_untrusted_input_in_scripts() {
+  # Untrusted values may only be assigned to YAML keys (env:, with:), never used inside a shell script.
+  local pattern='\$\{\{ *(github\.event\.pull_request\.|github\.(head|base)_ref|github\.ref_name|inputs\.version)'
+  local hits
+  hits=$(grep -nE "$pattern" "$REPO_ROOT"/.github/workflows/*.yml | grep -vE '^[^:]+:[0-9]+: +[A-Za-z_]+: ' || true)
+  if [ -n "$hits" ]; then
+    echo "Pass these values via env: instead:" >&2
+    echo "$hits" >&2
+    return 1
+  fi
+}
+
 test_workflows_have_no_bump_dropdown() {
   for wf in release.yml snapshot.yml; do
     if grep -Eq '^[[:space:]]*bump:' "$REPO_ROOT/.github/workflows/$wf"; then
@@ -296,6 +406,7 @@ test_reusable_release_workflows_inherit_permissions() {
 }
 
 echo "=== Running github-workflows Test Suite ==="
+run_test test_harness_reports_failure_in_the_middle_of_a_test
 run_test test_release_detects_patch_from_changelog
 run_test test_release_detects_minor_from_changelog
 run_test test_release_detects_major_from_changelog
@@ -303,6 +414,10 @@ run_test test_release_fails_when_unreleased_empty
 run_test test_snapshot_detects_bump_and_falls_back_to_patch
 run_test test_dry_run_leaves_changelog_intact
 run_test test_legacy_v1_cli_compatibility
+run_test test_release_accepts_explicit_version
+run_test test_breaking_change_before_v1_is_a_minor_bump
+run_test test_release_notes_contain_unreleased_entries_only
+run_test test_workflows_do_not_interpolate_untrusted_input_in_scripts
 run_test test_workflows_have_no_bump_dropdown
 run_test test_workflows_checkout_paths_valid
 run_test test_reusable_release_workflows_inherit_permissions

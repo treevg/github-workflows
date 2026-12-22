@@ -3,6 +3,11 @@ name: 🏷️ Release
 on:
   workflow_call:
     inputs:
+      version:
+        description: 'Exact release version (X.Y.Z). Leave empty to infer the bump from CHANGELOG.md'
+        required: false
+        type: string
+        default: ''
       dry_run:
         description: 'Dry run (preview release without committing, tagging, or pushing)'
         required: false
@@ -13,8 +18,17 @@ on:
         required: false
         type: boolean
         default: false
+    outputs:
+      version:
+        description: 'Release version without v prefix (in a dry run: the previewed version)'
+        value: ${{ jobs.release.outputs.version }}
   workflow_dispatch:
     inputs:
+      version:
+        description: 'Exact release version (X.Y.Z). Leave empty to infer the bump from CHANGELOG.md'
+        required: false
+        type: string
+        default: ''
       dry_run:
         description: 'Dry run (preview release without committing, tagging, or pushing)'
         required: false
@@ -31,10 +45,19 @@ on:
 # without stripping them or breaking callers with narrower permissions.
 
 jobs:
+  # Pushes the release commit and tag before anything is published. If publishing fails,
+  # "Re-run failed jobs" repeats only the publish job for the same tag.
   release:
     name: 🚀 Create Release & Tag
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     if: github.ref == 'refs/heads/main'
+    concurrency:
+      group: ${{ inputs.dry_run && format('release-dry-run-{0}', github.run_id) || 'github-workflows-release' }}
+      cancel-in-progress: false
+    outputs:
+      version: ${{ steps.version_bump.outputs.version }}
+      notes: ${{ steps.notes.outputs.notes }}
     steps:
       - name: 📥 Checkout repository
         uses: actions/checkout@v4
@@ -42,36 +65,52 @@ jobs:
           fetch-depth: 0
           token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: 📥 Checkout Framework Tools
-        if: github.repository != 'treevg/github-workflows' && hashFiles('.github/scripts/release_version.py') == ''
+      # Same repository and commit as this workflow file, so pinning the workflow also pins the script.
+      - name: 📥 Fetch Framework Tools
         env:
           GIT_TERMINAL_PROMPT: 0
+          TOOLS_REPOSITORY: ${{ job.workflow_repository }}
+          TOOLS_SHA: ${{ job.workflow_sha }}
         run: |
-          rm -rf "${{ runner.temp }}/github-workflows"
-          git -C "${{ runner.temp }}" clone --depth 1 "${{ github.server_url }}/treevg/github-workflows.git" github-workflows
+          : "${TOOLS_REPOSITORY:?job.workflow_repository is empty}"
+          : "${TOOLS_SHA:?job.workflow_sha is empty}"
+          TOOLS_DIR="$RUNNER_TEMP/github-workflows"
+          rm -rf "$TOOLS_DIR"
+          git init -q "$TOOLS_DIR"
+          git -C "$TOOLS_DIR" fetch -q --depth 1 "$GITHUB_SERVER_URL/$TOOLS_REPOSITORY.git" "$TOOLS_SHA"
+          git -C "$TOOLS_DIR" checkout -q FETCH_HEAD
 
       - name: 🐍 Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: '3.x'
 
-      - name: 🔧 Locate Release Script
-        id: release_tool
-        run: |
-          if [ -f ".github/scripts/release_version.py" ]; then
-            echo "path=.github/scripts/release_version.py" >> $GITHUB_OUTPUT
-          else
-            echo "path=${{ runner.temp }}/github-workflows/.github/scripts/release_version.py" >> $GITHUB_OUTPUT
-          fi
-
-      - name: 🔢 Determine Version Bump & Update Changelog
+      - name: 🔢 Determine Version & Update Changelog
         id: version_bump
+        env:
+          REQUESTED_VERSION: ${{ inputs.version }}
+          DRY_RUN: ${{ inputs.dry_run }}
         run: |
           ARGS=(release)
-          if [ "${{ inputs.dry_run }}" = "true" ]; then
+          if [ -n "$REQUESTED_VERSION" ]; then
+            ARGS+=("--version=$REQUESTED_VERSION")
+          fi
+          if [ "$DRY_RUN" = "true" ]; then
             ARGS+=(--dry-run)
           fi
-          python3 "${{ steps.release_tool.outputs.path }}" "${ARGS[@]}"
+          python3 "$RUNNER_TEMP/github-workflows/.github/scripts/release_version.py" "${ARGS[@]}"
+
+      - name: 📝 Collect Release Notes
+        id: notes
+        env:
+          NOTES_PATH: ${{ steps.version_bump.outputs.notes_path }}
+        run: |
+          DELIMITER="notes_$(openssl rand -hex 16)"
+          {
+            echo "notes<<$DELIMITER"
+            cat "$NOTES_PATH"
+            echo "$DELIMITER"
+          } >> "$GITHUB_OUTPUT"
 
       - name: 🧪 Run Automated Tests
         if: hashFiles('.ci/actions/run-tests/action.yml') != ''
@@ -84,32 +123,25 @@ jobs:
           version: ${{ steps.version_bump.outputs.version }}
           is_prerelease: 'false'
 
-      - name: 🚀 Deploy Production Release
-        if: ${{ inputs.dry_run != true && hashFiles('.ci/actions/deploy/action.yml') != '' }}
-        uses: ./.ci/actions/deploy
-        with:
-          target: production
-          version: ${{ steps.version_bump.outputs.version }}
-
       - name: 🏷️ Commit, Tag & Push to Main
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.version_bump.outputs.version }}
+          BUMP: ${{ steps.version_bump.outputs.bump }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          UPDATE_MAJOR_TAG: ${{ inputs.update_major_tag }}
         run: |
-          VERSION="${{ steps.version_bump.outputs.version }}"
           if [ -z "$VERSION" ]; then
             echo "Error: Version not set by version_bump step." >&2
             exit 1
           fi
 
-          MAJOR="${VERSION%%.*}"
-
-          if [ "${{ inputs.dry_run }}" = "true" ]; then
+          if [ "$DRY_RUN" = "true" ]; then
             echo "=== DRY RUN RELEASE PREVIEW ==="
-            echo "Bump:    ${{ steps.version_bump.outputs.bump }}"
+            echo "Bump:    $BUMP"
             echo "Version: v$VERSION"
             echo "Target:  origin/main"
-            if [ "${{ inputs.update_major_tag }}" = "true" ]; then
-              echo "Floating Major Tag: v$MAJOR (would be force-updated)"
+            if [ "$UPDATE_MAJOR_TAG" = "true" ]; then
+              echo "Floating Major Tag: v${VERSION%%.*} (would be force-updated)"
             fi
             echo "Commit, Tag & Push skipped in dry run."
             exit 0
@@ -123,28 +155,57 @@ jobs:
           git commit -m "chore(release): v$VERSION"
           git tag -a "v$VERSION" -m "Release v$VERSION"
 
-          git push origin main
-          git push origin "v$VERSION"
+          # Either both the commit and the tag arrive, or neither does.
+          git push --atomic origin HEAD:refs/heads/main "refs/tags/v$VERSION"
 
-          if [ "${{ inputs.update_major_tag }}" = "true" ]; then
-            git tag -fa "v$MAJOR" -m "Release v$VERSION (floating v$MAJOR)"
-            git push origin "v$MAJOR" --force
-          fi
+  publish:
+    name: 📦 Deploy & Publish
+    needs: release
+    if: ${{ inputs.dry_run != true }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    concurrency:
+      group: github-workflows-release-publish
+      cancel-in-progress: false
+    env:
+      VERSION: ${{ needs.release.outputs.version }}
+    steps:
+      - name: 📥 Checkout release tag
+        uses: actions/checkout@v4
+        with:
+          ref: refs/tags/v${{ needs.release.outputs.version }}
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: 🚀 Deploy Production Release
+        if: hashFiles('.ci/actions/deploy/action.yml') != ''
+        uses: ./.ci/actions/deploy
+        with:
+          target: production
+          version: ${{ needs.release.outputs.version }}
 
       - name: 📦 Publish GitHub Release
-        if: ${{ inputs.dry_run != true }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NOTES: ${{ needs.release.outputs.notes }}
         run: |
-          VERSION="${{ steps.version_bump.outputs.version }}"
-          CHANGELOG_NOTES="${{ steps.version_bump.outputs.notes_path }}"
-
-          if [ -f "$CHANGELOG_NOTES" ] && [ -s "$CHANGELOG_NOTES" ]; then
-            gh release create "v$VERSION" \
-              --title "Release v$VERSION" \
-              --notes-file "$CHANGELOG_NOTES"
-          else
-            gh release create "v$VERSION" \
-              --title "Release v$VERSION" \
-              --generate-notes
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            echo "Release v$VERSION already exists (re-run)."
+            exit 0
           fi
+          # The changelog entries come first, followed by GitHub's list of merged pull requests.
+          printf '%s\n' "$NOTES" > "$RUNNER_TEMP/release-notes.md"
+          gh release create "v$VERSION" \
+            --verify-tag \
+            --title "Release v$VERSION" \
+            --notes-file "$RUNNER_TEMP/release-notes.md" \
+            --generate-notes
+
+      - name: 🏷️ Update Floating Major Tag
+        if: ${{ inputs.update_major_tag }}
+        run: |
+          MAJOR="${VERSION%%.*}"
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git tag -fa "v$MAJOR" -m "Release v$VERSION (floating v$MAJOR)" "v$VERSION^{commit}"
+          git push --force origin "refs/tags/v$MAJOR"

@@ -5,6 +5,25 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [unreleased]
+### Added
+- `version` input in `release.yml` (`--version` in `release_version.py`) to release an exact version such as `0.9.0` instead of the inferred bump.
+- `version` output in `release.yml` and `snapshot.yml`, so caller workflows can deploy exactly that version.
+- `runners` input in `ci.yml` to choose the test matrix.
+- Self-test workflow that runs `snapshot.yml` as a dry run on every pull request.
+
+### Changed
+- `release.yml` pushes commit and tag atomically before it deploys and publishes. Deployment, GitHub Release and floating major tag moved to a second job that can be re-run on its own. The `deploy` hook now starts from a fresh checkout of the release tag.
+- While a project is at `0.y.z`, breaking changes and removals bump the minor version instead of jumping to `1.0.0`.
+- Releases and snapshots of a repository no longer run in parallel with another run of the same kind, and all jobs have a timeout.
+
+### Fixed
+- GitHub Releases now contain the changelog entries; `release_version.py` never set the `notes_path` that `release.yml` expected.
+- The test runner reports assertions that fail in the middle of a test. Before, only the last command of a test counted.
+- `release_version.py` is loaded from the same repository and commit as the workflow instead of the latest `main` of `treevg/github-workflows`.
+- README examples grant `contents: write` and no longer pass all secrets.
+
+### Security
+- The changelog check no longer inserts the pull request title into a shell script, where a crafted title could run commands.
 
 ## [2.0.0] -- 2026-12-21
 ### Changed

@@ -11,7 +11,7 @@ Consumer repositories reference these workflows directly with **~5 lines of YAML
 | Workflow | File | Description | Triggers |
 | :--- | :--- | :--- | :--- |
 | **🧪 CI** | `.github/workflows/ci.yml` | Cross-platform test matrix (Ubuntu + macOS) and PR changelog linter. | `workflow_call`, `push`, `pull_request` |
-| **🏷️ Release** | `.github/workflows/release.yml` | Changelog-driven SemVer bumping, changelog promotion, test/prep/deploy hooks, atomic commit/tag, and GitHub Release. | `workflow_call`, `workflow_dispatch` |
+| **🏷️ Release** | `.github/workflows/release.yml` | Changelog-driven SemVer bumping, changelog promotion, test/prep hooks, atomic commit/tag push, then deploy hook and GitHub Release. | `workflow_call`, `workflow_dispatch` |
 | **📸 Snapshot** | `.github/workflows/snapshot.yml` | Changelog-driven pre-release (`1.3.4-rc.1` on `main`, `1.3.4-feature-name.1` on feature branches; falls back to `patch`), staging deploy hook, and GitHub Pre-Release. | `workflow_call`, `workflow_dispatch` |
 
 ---
@@ -43,18 +43,26 @@ name: 🏷️ Release
 on:
   workflow_dispatch:
     inputs:
+      version:
+        description: 'Exact version (X.Y.Z), empty = infer from CHANGELOG.md'
+        required: false
+        default: ''
+        type: string
       dry_run:
         description: 'Dry run (preview release without committing, tagging, or pushing)'
         required: false
         default: false
         type: boolean
 
+permissions:
+  contents: write
+
 jobs:
   release:
     uses: treevg/github-workflows/.github/workflows/release.yml@v2
     with:
+      version: ${{ inputs.version }}
       dry_run: ${{ inputs.dry_run }}
-    secrets: inherit
 ```
 
 ### 3. `.github/workflows/snapshot.yml`
@@ -75,13 +83,15 @@ on:
         default: false
         type: boolean
 
+permissions:
+  contents: write
+
 jobs:
   snapshot:
     uses: treevg/github-workflows/.github/workflows/snapshot.yml@v2
     with:
       run_tests: ${{ inputs.run_tests }}
       dry_run: ${{ inputs.dry_run }}
-    secrets: inherit
 ```
 
 > Both workflows automatically infer the SemVer bump (`major`, `minor`, or `patch`) from `## [unreleased]` in `CHANGELOG.md` (snapshots fall back to `patch` when no unreleased entries exist). Snapshots triggered from the default branch (e.g. `main`) use `rc` as the pre-release identifier (e.g. `v1.2.0-rc.1`) and never push `prepare-release` commits back to the default branch; snapshots from other branches use the sanitized branch name (e.g. `v1.2.0-feature-name.1`).
@@ -98,12 +108,29 @@ Instead of manually selecting `major`, `minor`, or `patch` from a workflow dropd
 | **Minor** (`0.Y.0`) | Entries under `### Added`, `### Changed`, or `### Deprecated` |
 | **Patch** (`0.0.Z`) | Entries under `### Fixed` or `### Security` (or other non-breaking unreleased entries) |
 
+### Exact version
+Pass `version: X.Y.Z` to `release.yml` to skip the inferred bump, for example for a first `0.9.0` or for `1.0.0`. The version must be higher than the latest stable one and not be tagged yet. `CHANGELOG.md` still needs unreleased entries.
+
 ### Parsing rules & edge cases
+- **Before `1.0.0`**: While the latest version is `0.y.z`, breaking changes bump the minor version. Release `1.0.0` with an exact `version`.
 - **Precedence**: `major` > `minor` > `patch` (the highest bump level found in `## [unreleased]` wins).
 - **Empty headings & comments are ignored**: Empty `###` sections, HTML comments (`<!-- ... -->`), horizontal rules (`---`), and Markdown link definitions (`[unreleased]: https://...`) do not trigger a bump.
 - **Empty `## [unreleased]`**:
   - **Release (`release.yml`)**: Fails with an error so an empty release cannot be published accidentally.
   - **Snapshot (`snapshot.yml`)**: Falls back to `patch` so branch/RC pre-releases still work before changelog entries are written.
+
+---
+
+## Release Order & Re-Runs
+
+`release.yml` runs two jobs:
+
+1. **Create Release & Tag**: version, tests, `prepare-release`, then commit and tag in one atomic push.
+2. **Deploy & Publish**: checks out the new tag, runs the `deploy` hook, creates the GitHub Release (changelog entries plus GitHub's pull request list) and moves the floating major tag.
+
+If the second job fails, use **Re-run failed jobs**: it repeats the deployment for the same tag. The `deploy` hook starts from a fresh checkout, so it must not rely on untracked files from `run-tests` or `prepare-release`.
+
+Both `release.yml` and `snapshot.yml` return the version as the output `version` (without `v` prefix, also in a dry run). Releases of the same repository run one after another, and so do snapshots.
 
 ---
 
@@ -115,9 +142,47 @@ The shared workflows automatically detect and execute project-specific hooks loc
 - **`.ci/actions/prepare-release/action.yml`**: On-the-fly codebase modifications (e.g. bumping package.json, Cargo.toml). Any tracked files modified here are automatically committed before release.
 - **`.ci/actions/deploy/action.yml`**: Deployment execution for staging (`inputs.target == 'staging'`) and production (`inputs.target == 'production'`).
 
+### Deployments that need custom secrets
+
+The hooks are composite actions: they can use `github.token`, but not the `secrets` context, and the workflows only pass them `target` and `version`. `secrets: inherit` does not change that. If a deployment needs its own secrets (such as `NPM_TOKEN`), run it as a separate job in the caller workflow:
+
+```yaml
+jobs:
+  release:
+    uses: treevg/github-workflows/.github/workflows/release.yml@v2
+    with:
+      dry_run: ${{ inputs.dry_run }}
+
+  deploy:
+    needs: release
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: v${{ needs.release.outputs.version }}
+      - run: ./deploy.sh "$VERSION"
+        env:
+          VERSION: ${{ needs.release.outputs.version }}
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+```
+
+---
+
+## CI Runners
+
+`ci.yml` tests on Ubuntu and macOS. Projects that only target Linux can set `runners`:
+
+```yaml
+    with:
+      runners: '["ubuntu-latest"]'
+```
+
 ---
 
 ## Floating Major Version Tags (`v1`, `v2`, ...)
+
+To review every update yourself, reference a commit SHA instead of `@v2`. `release_version.py` is always loaded from the same repository and commit as the workflow, also in a fork.
 
 Consumer workflows reference `@v2` so they automatically pick up non-breaking fixes and features within the same major version.
 
@@ -133,7 +198,6 @@ jobs:
     with:
       dry_run: ${{ inputs.dry_run }}
       update_major_tag: true
-    secrets: inherit
 ```
 
 ---
