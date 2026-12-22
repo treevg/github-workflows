@@ -5,6 +5,8 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [unreleased]
+
+## [3.0.0] -- 2026-12-22
 ### Changed
 - **BREAKING:** Project customization hooks are now loaded from `.github/actions/{run-tests,prepare-release,deploy}/action.yml` across `ci.yml`, `release.yml`, and `snapshot.yml`.
 - Split `snapshot.yml` into `snapshot` and `publish` jobs so tags (and non-default branch prep commits) are pushed atomically before running the staging `deploy` hook from a fresh tag checkout and publishing the GitHub Pre-Release.
