@@ -94,7 +94,7 @@ jobs:
       dry_run: ${{ inputs.dry_run }}
 ```
 
-> Both workflows automatically infer the SemVer bump (`major`, `minor`, or `patch`) from `## [unreleased]` in `CHANGELOG.md` (snapshots fall back to `patch` when no unreleased entries exist). Snapshots triggered from the default branch (e.g. `main`) use `rc` as the pre-release identifier (e.g. `v1.2.0-rc.1`) and never push `prepare-release` commits back to the default branch; snapshots from other branches use the sanitized branch name (e.g. `v1.2.0-feature-name.1`).
+> Both workflows automatically infer the SemVer bump (`major`, `minor`, or `patch`) from `## [unreleased]` in `CHANGELOG.md` (snapshots fall back to `patch` when no unreleased entries exist). Snapshots triggered from the default branch (e.g. `main`) use `rc` as the pre-release identifier (e.g. `v1.2.0-rc.1`), while snapshots from other branches use the sanitized branch name (e.g. `v1.2.0-feature-name.1`). Snapshots never push `prepare-release` commits back to any branch — only the annotated `v<version>` tag is pushed, keeping open PRs and stacked branches clean.
 
 ---
 

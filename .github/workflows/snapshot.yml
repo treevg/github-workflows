@@ -35,9 +35,9 @@ on:
 # without stripping them or breaking callers with narrower permissions.
 
 jobs:
-  # Pushes the snapshot tag (and branch prep commit on non-default branches) atomically
-  # before deploying and publishing. If publishing fails, "Re-run failed jobs" repeats
-  # only the publish job for the same tag.
+  # Pushes the snapshot tag before deploying and publishing without mutating any branch,
+  # keeping open PRs and stacked branches clean. If publishing fails, "Re-run failed jobs"
+  # repeats only the publish job for the same tag.
   snapshot:
     name: 🧪 Create Snapshot Pre-Release
     runs-on: ubuntu-latest
@@ -98,10 +98,9 @@ jobs:
           version: ${{ steps.version_bump.outputs.version }}
           is_prerelease: 'true'
 
-      - name: 🏷️ Commit, Tag & Push Snapshot
+      - name: 🏷️ Tag & Push Snapshot
         env:
           CURRENT_BRANCH: ${{ github.ref_name }}
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch || 'main' }}
           VERSION: ${{ steps.version_bump.outputs.version }}
           BUMP: ${{ steps.version_bump.outputs.bump }}
           DRY_RUN: ${{ inputs.dry_run }}
@@ -115,7 +114,7 @@ jobs:
             echo "=== DRY RUN SNAPSHOT PREVIEW ==="
             echo "Bump Level:       $BUMP"
             echo "Snapshot Version: v$VERSION"
-            echo "Branch Target:    origin/$CURRENT_BRANCH"
+            echo "Source Branch:    $CURRENT_BRANCH"
             echo "Tag & Pre-Release creation skipped in dry run."
             exit 0
           fi
@@ -123,24 +122,18 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
 
-          # Commit on-the-fly codebase preparation changes if any were made.
-          # Never push snapshot preparation commits back to the default branch
-          # (avoids breaking branch protection and keeps main history clean);
-          # the tag itself still captures the prepared commit.
-          REFS=("refs/tags/v$VERSION")
+          # Commit on-the-fly codebase preparation changes locally if any were made.
+          # Never push snapshot preparation commits back to any branch (keeps default
+          # branch protection happy, prevents noisy bot commits on open PRs, and keeps
+          # stacked child branches in sync); the tag itself captures the prepared commit.
           if ! git diff --quiet || ! git diff --staged --quiet; then
             git add -u
             git commit -m "chore(snapshot): prepare v$VERSION"
-            if [ "$CURRENT_BRANCH" != "$DEFAULT_BRANCH" ]; then
-              REFS+=("HEAD:refs/heads/$CURRENT_BRANCH")
-            else
-              echo "Skipping branch push on default branch '$DEFAULT_BRANCH'; prepared commit will be tagged as v$VERSION."
-            fi
+            echo "Prepared snapshot commit locally on '$CURRENT_BRANCH'; pushing tag v$VERSION only."
           fi
 
           git tag -a "v$VERSION" -m "Snapshot v$VERSION"
-          # Either the tag and the branch update both arrive, or neither does.
-          git push --atomic origin "${REFS[@]}"
+          git push origin "refs/tags/v$VERSION"
 
   publish:
     name: 📦 Deploy & Publish Pre-Release
