@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 - Added `.gitignore` covering OS, editor/IDE (`.vscode/`), Python, and local environment files.
 
+### Changed
+- `snapshot.yml` no longer pushes `prepare-release` commits back to any branch (including feature and stacked PR branches); only the annotated `v<version>` tag is pushed so open PRs, CI checks, and stacked child branches stay clean.
+
 ## [3.0.0] -- 2026-12-22
 ### Changed
 - **BREAKING:** Project customization hooks are now loaded from `.github/actions/{run-tests,prepare-release,deploy}/action.yml` across `ci.yml`, `release.yml`, and `snapshot.yml`.

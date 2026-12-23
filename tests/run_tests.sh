@@ -420,6 +420,14 @@ test_workflows_use_github_actions_hooks_only() {
   fi
 }
 
+test_snapshot_workflow_never_pushes_branches() {
+  grep -q 'git push origin "refs/tags/v\$VERSION"' "$REPO_ROOT/.github/workflows/snapshot.yml"
+  if grep -q 'refs/heads/' "$REPO_ROOT/.github/workflows/snapshot.yml"; then
+    echo "snapshot.yml must push tags only and never push preparation commits back to branches" >&2
+    return 1
+  fi
+}
+
 echo "=== Running github-workflows Test Suite ==="
 run_test test_harness_reports_failure_in_the_middle_of_a_test
 run_test test_release_detects_patch_from_changelog
@@ -437,6 +445,7 @@ run_test test_workflows_have_no_bump_dropdown
 run_test test_workflows_checkout_paths_valid
 run_test test_reusable_release_workflows_inherit_permissions
 run_test test_workflows_use_github_actions_hooks_only
+run_test test_snapshot_workflow_never_pushes_branches
 
 echo ""
 echo "Total:  $TOTAL_TESTS"
