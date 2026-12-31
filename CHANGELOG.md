@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [unreleased]
 
+### Changed
+- `ci.yml` now defaults `runners` to `["ubuntu-latest"]` instead of running on macOS as well.
+
 ## [3.1.0] -- 2026-12-23
 ### Added
 - Added `.gitignore` covering OS, editor/IDE (`.vscode/`), Python, and local environment files.
