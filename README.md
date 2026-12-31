@@ -10,7 +10,7 @@ Consumer repositories reference these workflows directly with **~5 lines of YAML
 
 | Workflow | File | Description | Triggers |
 | :--- | :--- | :--- | :--- |
-| **🧪 CI** | `.github/workflows/ci.yml` | Cross-platform test matrix (Ubuntu + macOS) and PR changelog linter. | `workflow_call`, `push`, `pull_request` |
+| **🧪 CI** | `.github/workflows/ci.yml` | Configurable test matrix (default: Ubuntu) and PR changelog linter. | `workflow_call`, `push`, `pull_request` |
 | **🏷️ Release** | `.github/workflows/release.yml` | Changelog-driven SemVer bumping, changelog promotion, test/prep hooks, atomic commit/tag push, then deploy hook and GitHub Release. | `workflow_call`, `workflow_dispatch` |
 | **📸 Snapshot** | `.github/workflows/snapshot.yml` | Changelog-driven pre-release (`1.3.4-rc.1` on `main`, `1.3.4-feature-name.1` on feature branches; falls back to `patch`), staging deploy hook, and GitHub Pre-Release. | `workflow_call`, `workflow_dispatch` |
 
@@ -171,11 +171,11 @@ jobs:
 
 ## CI Runners
 
-`ci.yml` tests on Ubuntu and macOS. Projects that only target Linux can set `runners`:
+`ci.yml` runs on `ubuntu-latest` by default. Projects that need additional or custom runners can override `runners`:
 
 ```yaml
     with:
-      runners: '["ubuntu-latest"]'
+      runners: '["ubuntu-latest", "windows-latest"]'
 ```
 
 ---

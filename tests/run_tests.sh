@@ -428,6 +428,15 @@ test_snapshot_workflow_never_pushes_branches() {
   fi
 }
 
+test_ci_workflow_defaults_to_ubuntu_only() {
+  grep -Fq 'default: '\''["ubuntu-latest"]'\''' "$REPO_ROOT/.github/workflows/ci.yml"
+  grep -Fq 'inputs.runners || '\''["ubuntu-latest"]'\''' "$REPO_ROOT/.github/workflows/ci.yml"
+  if grep -rni "macos" "$REPO_ROOT/.github/workflows" >/dev/null 2>&1; then
+    echo "Workflows must not reference macos runners" >&2
+    return 1
+  fi
+}
+
 echo "=== Running github-workflows Test Suite ==="
 run_test test_harness_reports_failure_in_the_middle_of_a_test
 run_test test_release_detects_patch_from_changelog
@@ -446,6 +455,7 @@ run_test test_workflows_checkout_paths_valid
 run_test test_reusable_release_workflows_inherit_permissions
 run_test test_workflows_use_github_actions_hooks_only
 run_test test_snapshot_workflow_never_pushes_branches
+run_test test_ci_workflow_defaults_to_ubuntu_only
 
 echo ""
 echo "Total:  $TOTAL_TESTS"
